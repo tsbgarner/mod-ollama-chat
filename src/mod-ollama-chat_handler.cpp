@@ -1555,7 +1555,10 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         if (!candidateBots.empty())
         {
             Player* whisperBot = candidateBots[0]; // Should only be one bot for whispers
-            if (!(g_DisableRepliesInCombat && whisperBot->IsInCombat()))
+            // A whisper is to this bot alone: dropping it because the bot is
+            // fighting left the player with no reply at all. The prompt says
+            // the bot is in combat, so it can answer like a busy player would.
+            if (g_WhisperRepliesInCombat || !(g_DisableRepliesInCombat && whisperBot->IsInCombat()))
             {
                 finalCandidates.push_back(whisperBot);
                 if(g_DebugEnabled)

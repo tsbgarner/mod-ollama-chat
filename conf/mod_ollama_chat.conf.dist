@@ -385,6 +385,12 @@ OllamaChat.EnableRandomChatter = 1
 #     Default:     1
 OllamaChat.DisableRepliesInCombat = 1
 
+# OllamaChat.WhisperRepliesInCombat
+#     Description: If true, a bot answers a whisper even while in combat, despite
+#                  DisableRepliesInCombat. The prompt tells it that it is fighting.
+#     Default:     1
+OllamaChat.WhisperRepliesInCombat = 1
+
 # OllamaChat.MinRandomInterval
 #     Description: The minimum time (in seconds) between random lines from an AI bot.
 #     Default:     45

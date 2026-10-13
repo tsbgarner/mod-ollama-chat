@@ -92,6 +92,7 @@ extern uint32_t    g_MaxConcurrentQueries;
 // --------------------------------------------
 extern bool        g_Enable;
 extern bool        g_DisableRepliesInCombat;
+extern bool        g_WhisperRepliesInCombat;
 extern bool        g_EnableRandomChatter;
 extern bool        g_EnableEventChatter;
 extern bool        g_EnableRPPersonalities;

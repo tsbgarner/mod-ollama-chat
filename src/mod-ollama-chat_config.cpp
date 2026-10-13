@@ -122,6 +122,7 @@ uint32_t    g_MaxConcurrentQueries = 0;
 // --------------------------------------------
 bool        g_Enable                          = true;
 bool        g_DisableRepliesInCombat          = true;
+bool        g_WhisperRepliesInCombat          = true;
 bool        g_EnableRandomChatter             = true;
 bool        g_EnableEventChatter              = true;
 bool        g_EnableRPPersonalities           = false;
@@ -639,6 +640,7 @@ void LoadOllamaChatConfig()
 
     g_Enable                          = sConfigMgr->GetOption<bool>("OllamaChat.Enable", true);
     g_DisableRepliesInCombat          = sConfigMgr->GetOption<bool>("OllamaChat.DisableRepliesInCombat", true);
+    g_WhisperRepliesInCombat          = sConfigMgr->GetOption<bool>("OllamaChat.WhisperRepliesInCombat", true);
     g_EnableRandomChatter             = sConfigMgr->GetOption<bool>("OllamaChat.EnableRandomChatter", true);
     g_EnableEventChatter              = sConfigMgr->GetOption<bool>("OllamaChat.EnableEventChatter", true);
     g_EnableWhisperReplies            = sConfigMgr->GetOption<bool>("OllamaChat.EnableWhisperReplies", false);
