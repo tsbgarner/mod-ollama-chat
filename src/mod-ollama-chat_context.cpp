@@ -746,7 +746,10 @@ bool OllamaContext_IsJoinOpportunity(const std::string& message)
         "lfg", "lfm", "lf1m", "lf2m", "lf3m", "lf4m", "lf", "looking for group", "looking for more",
         "need a group", "need group", "wanna group", "want to group", "group up", "party up", "join me",
         "any takers", "need help", "need a hand", "want help", "want a hand", "need any help", "can help",
-        "help you", "help me", "help with", "come help" };
+        "help you", "help me", "help with", "come help",
+        // asked of one bot or a few: "storio you wanna join us?"
+        "join us", "wanna join", "want to join", "come join", "tag along", "come with us", "come with me",
+        "quest with", "quest together", "group with", "wanna come", "want to come" };
 
     const std::string lower = Lower(message);
     for (const char* phrase : phrases)

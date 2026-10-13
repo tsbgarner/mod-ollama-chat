@@ -1599,6 +1599,11 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
             }
 
             size_t pos = isBotNameMentioned(bot->GetName());
+            // "anyone want to join me and Trevheals?": a bot already in the
+            // player's group is named as company, not as the one being asked.
+            // Treating it as addressed made it the only reply to the call.
+            if (pos != std::string::npos && joinOpportunity && bot->GetGroup() && bot->GetGroup() == player->GetGroup())
+                pos = std::string::npos;
             if (pos != std::string::npos)
             {
                 mentionedBots.emplace_back(pos, bot);
