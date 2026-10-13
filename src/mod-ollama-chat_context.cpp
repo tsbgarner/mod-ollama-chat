@@ -481,15 +481,15 @@ std::string OllamaContext_Gear(Player* bot)
             continue;
         total += proto->ItemLevel;
         ++counted;
-        AppendList(list, std::string(slotNames[slot]) + ": " + proto->Name1 + ", item level " +
+        AppendList(list, std::string(slotNames[slot]) + ": " + proto->Name1 + ", item level (ilvl) " +
                              std::to_string(proto->ItemLevel));
     }
     if (!counted)
         return "Your gear: nothing equipped.\n";
     // A bare "(19)" was not understood as an item level ("it's just a staff"),
     // so spell it out and say how to use it.
-    return "Your equipped gear, average item level " + std::to_string(total / counted) + ": " + list +
-           ". If someone asks about your gear, name the item and its item level.\n";
+    return "Your equipped gear, average item level (ilvl) " + std::to_string(total / counted) + ": " + list +
+           ". If someone asks about your gear, name the item and its item level (ilvl).\n";
 }
 
 std::string OllamaContext_Bags(Player* bot)
@@ -544,7 +544,7 @@ std::string OllamaContext_Bags(Player* bot)
             case ITEM_CLASS_WEAPON:
             case ITEM_CLASS_ARMOR:
                 rank = 0;
-                text += " (item level " + std::to_string(proto->ItemLevel) + ")";
+                text += " (item level (ilvl) " + std::to_string(proto->ItemLevel) + ")";
                 break;
             case ITEM_CLASS_CONSUMABLE: rank = 1; break;
             case ITEM_CLASS_QUEST:      rank = 2; break;
