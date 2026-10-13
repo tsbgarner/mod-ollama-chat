@@ -1513,6 +1513,13 @@ OllamaChat.GroupCall.MaxBots = 3
 #        Default: 5
 OllamaChat.GroupCall.MaxLevelAbove = 5
 
+#    OllamaChat.LinkNamesInChat
+#        When a bot's line names an item it wears or carries, or a quest in its
+#        log, the first mention is sent as a real chat link (at most three per
+#        line). Exact names only. History and context keep the plain text.
+#        Default: 1
+OllamaChat.LinkNamesInChat = 1
+
 #    OllamaChat.Snapshot.MaxSpells
 #        If spells are included, how many to list (randomly chosen, so it is
 #        not always the alphabetically-first ones).

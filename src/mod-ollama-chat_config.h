@@ -268,6 +268,7 @@ extern uint32_t g_GroupCallYesChance;
 extern uint32_t g_GroupCallWhisperChance;
 extern uint32_t g_GroupCallMaxBots;
 extern uint32_t g_GroupCallMaxLevelAbove;
+extern bool     g_LinkNamesInChat;
 extern uint32_t g_SnapshotMaxSpells;
 extern uint32_t g_SnapshotMaxCreatures;
 extern uint32_t g_SnapshotMaxObjects;

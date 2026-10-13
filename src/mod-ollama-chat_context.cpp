@@ -2,6 +2,7 @@
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_world.h"
 #include "Bag.h"
+#include "ChatHelper.h"
 #include "DBCStores.h"
 #include "Formulas.h"
 #include "Group.h"
@@ -568,6 +569,99 @@ std::string OllamaContext_Bags(Player* bot)
 
     return "In your bags: " + (list.empty() ? std::string("nothing") : list) +
            ". Free bag slots: " + std::to_string(freeSlots) + ".\n";
+}
+
+// --------------------------------------------------------------------------
+// Chat links
+
+std::string OllamaContext_LinkNames(Player* bot, const std::string& text)
+{
+    if (!g_LinkNamesInChat || !bot || text.empty() || text.find('|') != std::string::npos)
+        return text;   // already has links or escapes: leave it alone
+
+    // name -> link, for what the bot wears, carries and has in its quest log
+    std::map<std::string, std::string> links;
+    auto addItem = [&](Item* item)
+    {
+        if (!item)
+            return;
+        ItemTemplate const* proto = item->GetTemplate();
+        if (proto && proto->Quality > ITEM_QUALITY_POOR && proto->Name1.size() >= 4)
+            links.emplace(proto->Name1, ChatHelper::FormatItem(proto));
+    };
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+        addItem(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
+        addItem(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, i));
+    for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+        if (Bag* bag = bot->GetBagByPos(b))
+            for (uint32 j = 0; j < bag->GetBagSize(); ++j)
+                addItem(bag->GetItemByPos(uint8(j)));
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+        if (uint32 questId = bot->GetQuestSlotQuestId(slot))
+            if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
+                if (quest->GetTitle().size() >= 4)
+                    links.emplace(quest->GetTitle(), ChatHelper::FormatQuest(quest));
+    if (links.empty())
+        return text;
+
+    // Longest names first, so "Large Candle" is not taken out of "Large Candle Holder".
+    std::vector<std::pair<std::string, std::string>> byLength(links.begin(), links.end());
+    std::stable_sort(byLength.begin(), byLength.end(),
+                     [](auto const& a, auto const& b) { return a.first.size() > b.first.size(); });
+
+    struct Span
+    {
+        size_t      start;
+        size_t      length;
+        std::string link;
+    };
+    std::vector<Span> spans;
+    const std::string lower = Lower(text);
+    for (auto const& [name, link] : byLength)
+    {
+        if (spans.size() >= 3)
+            break;
+        const std::string needle = Lower(name);
+        size_t pos = 0;
+        while ((pos = lower.find(needle, pos)) != std::string::npos)
+        {
+            size_t start = pos;
+            size_t end = pos + needle.size();
+            const bool startOk = start == 0 || !std::isalnum(static_cast<unsigned char>(lower[start - 1]));
+            const bool endOk = end >= lower.size() || !std::isalnum(static_cast<unsigned char>(lower[end]));
+            bool overlaps = false;
+            for (Span const& span : spans)
+                if (start < span.start + span.length && span.start < end)
+                    overlaps = true;
+            if (startOk && endOk && !overlaps)
+            {
+                // Swallow brackets the model wrote itself: "[Medicine Staff]".
+                if (start > 0 && text[start - 1] == '[' && end < text.size() && text[end] == ']')
+                {
+                    --start;
+                    ++end;
+                }
+                spans.push_back({ start, end - start, link });
+                break;
+            }
+            pos = end;
+        }
+    }
+    if (spans.empty())
+        return text;
+
+    std::sort(spans.begin(), spans.end(), [](Span const& a, Span const& b) { return a.start < b.start; });
+    std::string out;
+    size_t cursor = 0;
+    for (Span const& span : spans)
+    {
+        out += text.substr(cursor, span.start - cursor);
+        out += span.link;
+        cursor = span.start + span.length;
+    }
+    out += text.substr(cursor);
+    return out;
 }
 
 // --------------------------------------------------------------------------

@@ -218,6 +218,7 @@ uint32_t g_GroupCallYesChance = 25;
 uint32_t g_GroupCallWhisperChance = 40;
 uint32_t g_GroupCallMaxBots = 3;
 uint32_t g_GroupCallMaxLevelAbove = 5;
+bool     g_LinkNamesInChat = true;
 uint32_t g_SnapshotMaxSpells     = 6;
 uint32_t g_SnapshotMaxCreatures  = 8;
 uint32_t g_SnapshotMaxObjects    = 8;
@@ -856,6 +857,7 @@ void LoadOllamaChatConfig()
     g_GroupCallWhisperChance          = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.WhisperChance", 40);
     g_GroupCallMaxBots                = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.MaxBots", 3);
     g_GroupCallMaxLevelAbove          = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.MaxLevelAbove", 5);
+    g_LinkNamesInChat                 = sConfigMgr->GetOption<bool>("OllamaChat.LinkNamesInChat", true);
     g_SnapshotMaxSpells               = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxSpells", 6);
     g_SnapshotMaxCreatures            = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxCreatures", 8);
     g_SnapshotMaxObjects              = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxObjects", 8);

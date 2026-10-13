@@ -40,6 +40,11 @@ std::string OllamaContext_Bags(Player* bot);
 // A real player asking for company or offering help ("anyone for Hogger?").
 bool OllamaContext_IsJoinOpportunity(const std::string& message);
 
+// Turns the first mention of an item the bot wears or carries, or of a quest
+// in its log, into a real chat link. Exact names only (case-insensitive,
+// optionally in [brackets]); at most three links per line.
+std::string OllamaContext_LinkNames(Player* bot, const std::string& text);
+
 // Decides whether this bot says yes and returns the prompt instruction for it
 // (empty when there is nothing to add). outYes is set when the bot accepts.
 std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes);

@@ -370,8 +370,13 @@ namespace
             return;
         }
 
+        // The line as sent carries real item and quest links; history, context
+        // and other bots keep the plain text.
+        Completion routed = c;
+        routed.text = OllamaContext_LinkNames(bot, c.text);
+
         Channel* channel = nullptr;
-        if (!RouteMessage(bot, botAI, c, world, channel))
+        if (!RouteMessage(bot, botAI, routed, world, channel))
         {
             if (g_DebugEnabled)
                 LOG_INFO("module.ollamachat",
