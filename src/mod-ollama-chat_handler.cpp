@@ -1066,7 +1066,20 @@ std::string GenerateBotGameStateSnapshot(Player* bot)
             default:                      statusText = "unknown"; break;
         }
 
-        quests += "Quest \"" + title + "\" is " + statusText + "\n";
+        quests += "Quest \"" + title + "\" is " + statusText;
+
+        // The title alone left the model inventing what a quest asks for
+        // ("mostly gathering herbs" for a fetch quest). Give it the objective
+        // text for quests still in the log, trimmed to keep the prompt short.
+        if (qsd.Status == QUEST_STATUS_INCOMPLETE || qsd.Status == QUEST_STATUS_COMPLETE)
+        {
+            std::string objective = quest->GetObjectives();
+            if (objective.size() > 160)
+                objective = objective.substr(0, objective.rfind(' ', 160)) + "...";
+            if (!objective.empty())
+                quests += ". Objective: " + objective;
+        }
+        quests += "\n";
     }
 
     std::string los;
