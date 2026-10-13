@@ -9,6 +9,8 @@
 #include "mod-ollama-chat_memory.h"
 #include "mod-ollama-chat_topics.h"
 #include "mod-ollama-chat_world.h"
+#include "mod-ollama-chat_context.h"
+#include "Group.h"
 #include "mod-ollama-chat_expression.h"
 #include "mod-ollama-chat-utilities.h"
 
@@ -129,7 +131,8 @@ namespace
         return true;
     }
 
-    std::string BuildRandomChatterPrompt(Player* bot, const std::string& environmentInfo)
+    std::string BuildRandomChatterPrompt(Player* bot, const std::string& environmentInfo,
+                                         const std::string& contextKey)
     {
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
         if (!botAI || !botAI->GetChatHelper())
@@ -184,6 +187,19 @@ namespace
         {
             prompt += " " + questions[PickIndex(questions.size())];
         }
+
+        // What the bot is really doing, what was just said in this chat and
+        // what it said itself. Without these an ambient line answered
+        // questions nobody asked, the bot's own included.
+        prompt += " " + OllamaContext_Activity(bot);
+        const std::string channelLines = OllamaContext_ChannelSection(contextKey);
+        const std::string ownLines = OllamaContext_OwnSection(bot->GetGUID().GetRawValue());
+        if (!channelLines.empty())
+            prompt += "\n" + channelLines;
+        prompt += ownLines;
+        if (!channelLines.empty() || !ownLines.empty())
+            prompt += "\nDon't answer your own earlier questions or repeat yourself. Follow the "
+                      "conversation above if it suits you, otherwise start something new.";
 
         prompt += Memory_BuildPromptSection(bot, nullptr);
         prompt += Roleplay_BuildVoicePrompt(bot);
@@ -369,7 +385,10 @@ void OllamaBotRandomChatter::HandleRandomChatter()
             continue;
         }
 
-        std::string prompt = BuildRandomChatterPrompt(bot, topic.text);
+        const std::string contextKey = OllamaContext_Key(
+            source, channelName, bot->GetGuildId(),
+            bot->GetGroup() ? bot->GetGroup()->GetGUID().GetCounter() : 0, bot->GetZoneId(), bot->GetTeamId());
+        std::string prompt = BuildRandomChatterPrompt(bot, topic.text, contextKey);
         if (prompt.empty())
         {
             reschedule();

@@ -573,7 +573,7 @@ OllamaChat.ChatHistoryFooterTemplate = "NEW MESSAGE from {player_name}: {player_
 # OllamaChat.ChatBotSnapshotTemplate
 #   Description: The template string for the context snapshot of the bot's surroundings and status.
 #   Placeholders (named): {combat} {group} {spells} {quests} {los} {players}
-OllamaChat.ChatBotSnapshotTemplate = "CURRENT CONTEXT:\n{combat}\n{group}\nSpells:\n{spells}\nQuests:\n{quests}\nVisible Objects:\n{los}\nNearby Players:\n{players}"
+OllamaChat.ChatBotSnapshotTemplate = "CURRENT CONTEXT:\n{activity}{combat}\n{group}\nSpells:\n{spells}\nQuests (grey ones are old leftovers you have moved on from; talk mainly about quests in your current zone):\n{quests}{professions}{gear}{bags}Visible Objects:\n{los}\nNearby Players:\n{players}\nOnly mention your gear, bags or professions when someone asks about them."
 
 # ----------------------------------------------
 # SENTIMENT TRACKING SYSTEM
@@ -1431,6 +1431,87 @@ OllamaChat.RandomChatterQuestionChance = 35
 #        reason bots kept talking about their spellbook.
 #        Default: 0
 OllamaChat.Snapshot.IncludeSpells = 0
+
+#    OllamaChat.Snapshot.IncludeActivity
+#        Tell the bot what it is doing right now (playerbots' own activity:
+#        questing on a named quest, heading out to grind, visiting an NPC,
+#        flying, resting). Without it every bot answers "grinding".
+#        Default: 1
+OllamaChat.Snapshot.IncludeActivity = 1
+
+#    OllamaChat.Snapshot.IncludeProfessions
+#        List the bot's professions and secondary skills with their levels.
+#        Default: 1
+OllamaChat.Snapshot.IncludeProfessions = 1
+
+#    OllamaChat.Snapshot.IncludeGear
+#        List equipped gear with item levels and the average item level.
+#        Default: 1
+OllamaChat.Snapshot.IncludeGear = 1
+
+#    OllamaChat.Snapshot.IncludeBags
+#        List what is in the bot's bags, grouped and counted, gear first.
+#        Grey items are collapsed into a count.
+#        Default: 1
+OllamaChat.Snapshot.IncludeBags = 1
+
+#    OllamaChat.Snapshot.MaxBagEntries
+#        Most bag entries listed; the rest become "N other things".
+#        Default: 25
+OllamaChat.Snapshot.MaxBagEntries = 25
+
+#    OllamaChat.Context.ChannelLines
+#        Ambient lines see this many recent messages from the chat they are
+#        posted in (anyone's), so they can follow the conversation. 0 = off.
+#        Default: 5
+OllamaChat.Context.ChannelLines = 5
+
+#    OllamaChat.Context.OwnLines
+#        Replies and ambient lines see this many of the bot's own recent public
+#        lines, so it stays consistent with what it said. 0 = off.
+#        Default: 5
+OllamaChat.Context.OwnLines = 5
+
+#    OllamaChat.Context.WindowSeconds
+#        Lines older than this are not shown. 0 = no age limit.
+#        Default: 1800
+OllamaChat.Context.WindowSeconds = 1800
+
+#    OllamaChat.GroupCall.Enable
+#        When a real player asks for company or offers help ("anyone for
+#        Hogger?", "need a hand?"), a bot that could actually join may say yes
+#        and ask for an invite. Bots already in a group say so.
+#        Default: 1
+OllamaChat.GroupCall.Enable = 1
+
+#    OllamaChat.GroupCall.YesChanceWithQuest
+#        Chance (0-100) a bot says yes when it has an unfinished, non-grey
+#        quest that fits (named in the message, or in the player's or its own
+#        zone). It mentions the quest and its progress.
+#        Default: 60
+OllamaChat.GroupCall.YesChanceWithQuest = 60
+
+#    OllamaChat.GroupCall.YesChance
+#        Chance (0-100) a bot with nothing fitting says yes anyway, for fun.
+#        Default: 25
+OllamaChat.GroupCall.YesChance = 25
+
+#    OllamaChat.GroupCall.WhisperChance
+#        Chance (0-100) a yes is whispered privately instead of said in chat.
+#        Default: 40
+OllamaChat.GroupCall.WhisperChance = 40
+
+#    OllamaChat.GroupCall.MaxBots
+#        Bots that may answer a group call (instead of MaxBotsToPick).
+#        Default: 3
+OllamaChat.GroupCall.MaxBots = 3
+
+#    OllamaChat.GroupCall.MaxLevelAbove
+#        A bot more than this many levels above the player never says yes.
+#        Match playerbots, which refuses such invites when
+#        AiPlayerbot.GroupInvitationPermission = 1 (5 levels).
+#        Default: 5
+OllamaChat.GroupCall.MaxLevelAbove = 5
 
 #    OllamaChat.Snapshot.MaxSpells
 #        If spells are included, how many to list (randomly chosen, so it is

@@ -52,6 +52,7 @@
 #include "GameObject.h"
 #include "ObjectMgr.h"
 #include "QuestDef.h"
+#include "mod-ollama-chat_context.h"
 
 // For AzerothCore range checks
 #include "GridNotifiersImpl.h"
@@ -1035,52 +1036,9 @@ std::string GenerateBotGameStateSnapshot(Player* bot)
 
     std::string spells = g_SnapshotIncludeSpells ? ChatHandler_GetBotSpellInfo(bot) : std::string();
 
-    std::string quests;
-    for (auto const& [questId, qsd] : bot->getQuestStatusMap())
-    {
-        // look up the template
-        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        if (!quest)
-            continue;
-
-        // get the English title as a fallback
-        std::string title = quest->GetTitle();
-
-        // then, if we have a locale record, overwrite it
-        if (auto const* locale = sObjectMgr->GetQuestLocale(questId))
-        {
-            int locIdx = bot->GetSession()->GetSessionDbLocaleIndex();
-            if (locIdx >= 0)
-                ObjectMgr::GetLocaleString(locale->Title, locIdx, title);
-        }
-
-        // Convert quest status to readable string
-        std::string statusText;
-        switch (qsd.Status)
-        {
-            case QUEST_STATUS_NONE:       statusText = "not started"; break;
-            case QUEST_STATUS_COMPLETE:   statusText = "complete (ready to turn in)"; break;
-            case QUEST_STATUS_INCOMPLETE: statusText = "in progress"; break;
-            case QUEST_STATUS_FAILED:     statusText = "failed"; break;
-            case QUEST_STATUS_REWARDED:   statusText = "completed and rewarded"; break;
-            default:                      statusText = "unknown"; break;
-        }
-
-        quests += "Quest \"" + title + "\" is " + statusText;
-
-        // The title alone left the model inventing what a quest asks for
-        // ("mostly gathering herbs" for a fetch quest). Give it the objective
-        // text for quests still in the log, trimmed to keep the prompt short.
-        if (qsd.Status == QUEST_STATUS_INCOMPLETE || qsd.Status == QUEST_STATUS_COMPLETE)
-        {
-            std::string objective = quest->GetObjectives();
-            if (objective.size() > 160)
-                objective = objective.substr(0, objective.rfind(' ', 160)) + "...";
-            if (!objective.empty())
-                quests += ". Objective: " + objective;
-        }
-        quests += "\n";
-    }
+    // Quest log only (not every quest ever rewarded), each with its level,
+    // zone, difficulty colour, objective and progress counts.
+    std::string quests = OllamaContext_Quests(bot);
 
     std::string los;
     std::vector<std::string> losLocs = ChatHandler_GetVisibleLocations(bot);
@@ -1102,7 +1060,11 @@ std::string GenerateBotGameStateSnapshot(Player* bot)
         fmt::arg("spells", spells),
         fmt::arg("quests", quests),
         fmt::arg("los", los),
-        fmt::arg("players", players)
+        fmt::arg("players", players),
+        fmt::arg("activity", OllamaContext_Activity(bot)),
+        fmt::arg("professions", OllamaContext_Professions(bot)),
+        fmt::arg("gear", OllamaContext_Gear(bot)),
+        fmt::arg("bags", OllamaContext_Bags(bot))
     );
 }
 
@@ -1187,6 +1149,24 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
              
     PlayerbotAI* senderAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
     bool senderIsBot = (senderAI && senderAI->IsBotAI());
+
+    // Remember what real players say in each chat, so ambient lines can
+    // follow the conversation. Bot lines are recorded at delivery.
+    if (!senderIsBot && sourceLocal != SRC_WHISPER_LOCAL)
+    {
+        OllamaContext_NoteChannelLine(
+            OllamaContext_Key(sourceLocal, channel ? channel->GetName() : std::string(), player->GetGuildId(),
+                              player->GetGroup() ? player->GetGroup()->GetGUID().GetCounter() : 0,
+                              player->GetZoneId(), player->GetTeamId()),
+            player->GetName(), msg);
+    }
+
+    // A real player asking for company or offering help. Bots that could
+    // actually join may say yes (OllamaContext_JoinInstruction), and up to
+    // GroupCall.MaxBots answer instead of MaxBotsToPick.
+    const bool joinOpportunity = !senderIsBot && g_GroupCallEnable &&
+        sourceLocal != SRC_PARTY_LOCAL && sourceLocal != SRC_RAID_LOCAL &&
+        OllamaContext_IsJoinOpportunity(trimmedMsg);
 
     // --- conversation governor -------------------------------------------
     // One key per conversation space so cooldowns, rate limits and repetition
@@ -1705,12 +1685,14 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         return;
     }
     
-    if (finalCandidates.size() > g_MaxBotsToPick)
+    const uint32_t maxPick = joinOpportunity ? std::max<uint32_t>(g_MaxBotsToPick, g_GroupCallMaxBots)
+                                             : g_MaxBotsToPick;
+    if (finalCandidates.size() > maxPick)
     {
         std::random_device rd;
         std::mt19937 g(rd());
         std::shuffle(finalCandidates.begin(), finalCandidates.end(), g);
-        uint32_t countToPick = urand(1, g_MaxBotsToPick);
+        uint32_t countToPick = urand(1, maxPick);
         if(g_DebugEnabled)
         {
             LOG_INFO("module.ollamachat", "[Ollama Chat] Limiting {} bots to {} (MaxBotsToPick)", finalCandidates.size(), countToPick);
@@ -1758,10 +1740,19 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         if (prompt.empty())
             continue;
 
+        bool joinYes = false;
+        if (joinOpportunity)
+            prompt += OllamaContext_JoinInstruction(bot, player, trimmedMsg, joinYes);
+        // Sometimes the yes comes as a private whisper, like a real player would.
+        const bool joinWhisper = joinYes && sourceLocal != SRC_WHISPER_LOCAL &&
+                                 g_GroupCallWhisperChance > 0 && urand(1, 100) <= g_GroupCallWhisperChance;
+        if (joinWhisper)
+            prompt += " You are sending this as a private whisper to " + player->GetName() + ".";
+
         OllamaChatRequest request;
         request.botGuid     = bot->GetGUID().GetRawValue();
         request.targetGuid  = senderGuid;
-        request.source      = sourceLocal;
+        request.source      = joinWhisper ? SRC_WHISPER_LOCAL : sourceLocal;
         request.channelName = channel ? channel->GetName() : std::string();
         request.channelId   = channel ? channel->GetChannelId() : 0;
         request.chainDepth  = chainDepth;
@@ -1773,7 +1764,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         request.kind = (g_RoleplayEnable && g_RoleplayStrictness >= 1)
                            ? OllamaRequestKind::RoleplayReply
                            : OllamaRequestKind::ChatReply;
-        request.triggerBotReplies = (sourceLocal != SRC_WHISPER_LOCAL);
+        request.triggerBotReplies = (sourceLocal != SRC_WHISPER_LOCAL) && !joinWhisper;
         request.recordHistory     = !senderIsBot;
         request.updateSentiment   = !senderIsBot && g_EnableSentimentTracking;
 
@@ -2038,6 +2029,10 @@ std::string GenerateBotPrompt(Player* bot, std::string playerMessage, Player* pl
     // What this bot remembers, and how it feels about people. Bounded by
     // their own token budgets, so this cannot grow the prompt without limit.
     prompt += Memory_BuildPromptSection(bot, player);
+
+    // What this bot said in public lately, so it can stay consistent with
+    // it ("anyone know the Fargodeep Mine? i'm stuck", then offered help).
+    prompt += OllamaContext_OwnSection(botGuid);
 
     // Race and class as a voice rather than as a stat line.
     prompt += Roleplay_BuildVoicePrompt(bot);

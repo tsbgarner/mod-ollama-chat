@@ -1,4 +1,6 @@
 #include "mod-ollama-chat_dispatch.h"
+#include "mod-ollama-chat_context.h"
+#include "Group.h"
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_expression.h"
@@ -379,6 +381,19 @@ namespace
         }
 
         Governor_RecordUtterance(botGuid, c.request.scopeKey, c.text);
+
+        // Context for later prompts: the line as part of its chat, and as
+        // something this bot said. Whispers are private and kept out.
+        if (c.request.source != SRC_WHISPER_LOCAL)
+        {
+            OllamaContext_NoteChannelLine(
+                OllamaContext_Key(c.request.source, c.request.channelName, bot->GetGuildId(),
+                                  bot->GetGroup() ? bot->GetGroup()->GetGUID().GetCounter() : 0,
+                                  bot->GetZoneId(), bot->GetTeamId()),
+                bot->GetName(), c.text);
+            OllamaContext_NoteOwnLine(c.request.botGuid,
+                                      OllamaContext_Where(c.request.source, c.request.channelName), c.text);
+        }
         ++g_totalDelivered;
 
         // This bot is now in a conversation with whoever it just answered, so

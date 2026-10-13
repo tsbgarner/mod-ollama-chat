@@ -204,6 +204,20 @@ std::vector<std::string> g_EnvCommentGroupNeed;
 // Game-state snapshot limits
 // --------------------------------------------
 bool     g_SnapshotIncludeSpells = false;
+bool     g_SnapshotIncludeActivity = true;
+bool     g_SnapshotIncludeProfessions = true;
+bool     g_SnapshotIncludeGear = true;
+bool     g_SnapshotIncludeBags = true;
+uint32_t g_SnapshotMaxBagEntries = 25;
+uint32_t g_ContextChannelLines = 5;
+uint32_t g_ContextOwnLines = 5;
+uint32_t g_ContextWindowSeconds = 1800;
+bool     g_GroupCallEnable = true;
+uint32_t g_GroupCallYesChanceWithQuest = 60;
+uint32_t g_GroupCallYesChance = 25;
+uint32_t g_GroupCallWhisperChance = 40;
+uint32_t g_GroupCallMaxBots = 3;
+uint32_t g_GroupCallMaxLevelAbove = 5;
 uint32_t g_SnapshotMaxSpells     = 6;
 uint32_t g_SnapshotMaxCreatures  = 8;
 uint32_t g_SnapshotMaxObjects    = 8;
@@ -828,6 +842,20 @@ void LoadOllamaChatConfig()
 
     // --- Snapshot limits -------------------------------------------------
     g_SnapshotIncludeSpells           = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeSpells", false);
+    g_SnapshotIncludeActivity         = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeActivity", true);
+    g_SnapshotIncludeProfessions      = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeProfessions", true);
+    g_SnapshotIncludeGear             = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeGear", true);
+    g_SnapshotIncludeBags             = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeBags", true);
+    g_SnapshotMaxBagEntries           = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxBagEntries", 25);
+    g_ContextChannelLines             = sConfigMgr->GetOption<uint32_t>("OllamaChat.Context.ChannelLines", 5);
+    g_ContextOwnLines                 = sConfigMgr->GetOption<uint32_t>("OllamaChat.Context.OwnLines", 5);
+    g_ContextWindowSeconds            = sConfigMgr->GetOption<uint32_t>("OllamaChat.Context.WindowSeconds", 1800);
+    g_GroupCallEnable                 = sConfigMgr->GetOption<bool>("OllamaChat.GroupCall.Enable", true);
+    g_GroupCallYesChanceWithQuest     = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.YesChanceWithQuest", 60);
+    g_GroupCallYesChance              = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.YesChance", 25);
+    g_GroupCallWhisperChance          = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.WhisperChance", 40);
+    g_GroupCallMaxBots                = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.MaxBots", 3);
+    g_GroupCallMaxLevelAbove          = sConfigMgr->GetOption<uint32_t>("OllamaChat.GroupCall.MaxLevelAbove", 5);
     g_SnapshotMaxSpells               = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxSpells", 6);
     g_SnapshotMaxCreatures            = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxCreatures", 8);
     g_SnapshotMaxObjects              = sConfigMgr->GetOption<uint32_t>("OllamaChat.Snapshot.MaxObjects", 8);

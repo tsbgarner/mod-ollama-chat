@@ -254,6 +254,20 @@ extern std::vector<std::string> g_EnvCommentGroupNeed;
 // Game-state snapshot limits
 // --------------------------------------------
 extern bool     g_SnapshotIncludeSpells;
+extern bool     g_SnapshotIncludeActivity;
+extern bool     g_SnapshotIncludeProfessions;
+extern bool     g_SnapshotIncludeGear;
+extern bool     g_SnapshotIncludeBags;
+extern uint32_t g_SnapshotMaxBagEntries;
+extern uint32_t g_ContextChannelLines;
+extern uint32_t g_ContextOwnLines;
+extern uint32_t g_ContextWindowSeconds;
+extern bool     g_GroupCallEnable;
+extern uint32_t g_GroupCallYesChanceWithQuest;
+extern uint32_t g_GroupCallYesChance;
+extern uint32_t g_GroupCallWhisperChance;
+extern uint32_t g_GroupCallMaxBots;
+extern uint32_t g_GroupCallMaxLevelAbove;
 extern uint32_t g_SnapshotMaxSpells;
 extern uint32_t g_SnapshotMaxCreatures;
 extern uint32_t g_SnapshotMaxObjects;

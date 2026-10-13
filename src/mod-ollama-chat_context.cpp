@@ -1,0 +1,672 @@
+#include "mod-ollama-chat_context.h"
+#include "mod-ollama-chat_config.h"
+#include "mod-ollama-chat_world.h"
+#include "Bag.h"
+#include "DBCStores.h"
+#include "Formulas.h"
+#include "Group.h"
+#include "Item.h"
+#include "ObjectMgr.h"
+#include "Player.h"
+#include "PlayerbotAI.h"
+#include "PlayerbotMgr.h"
+#include "QuestDef.h"
+#include "Random.h"
+#include "SharedDefines.h"
+#include "WorldSession.h"
+#include <algorithm>
+#include <cctype>
+#include <ctime>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <unordered_map>
+#include <variant>
+#include <vector>
+
+namespace
+{
+    struct ContextLine
+    {
+        time_t      when;
+        std::string who;    // speaker for channel lines, "where" for own lines
+        std::string text;
+    };
+
+    // Lines kept per space and per bot. More than any prompt uses, so the
+    // window setting decides what is shown rather than this cap.
+    constexpr size_t kLinesKept = 12;
+
+    std::mutex g_contextMutex;
+    std::unordered_map<std::string, std::deque<ContextLine>> g_channelLines;
+    std::unordered_map<uint64_t, std::deque<ContextLine>>    g_ownLines;
+
+    void Push(std::deque<ContextLine>& lines, ContextLine line)
+    {
+        lines.push_back(std::move(line));
+        while (lines.size() > kLinesKept)
+            lines.pop_front();
+    }
+
+    std::string Ago(time_t now, time_t when)
+    {
+        const long minutes = static_cast<long>(now - when) / 60;
+        if (minutes < 1)
+            return "just now";
+        return std::to_string(minutes) + (minutes == 1 ? " minute ago" : " minutes ago");
+    }
+
+    // The last `count` lines no older than the context window, oldest first.
+    std::vector<ContextLine> Recent(const std::deque<ContextLine>& lines, uint32_t count, time_t now)
+    {
+        std::vector<ContextLine> out;
+        for (auto it = lines.rbegin(); it != lines.rend() && out.size() < count; ++it)
+        {
+            if (g_ContextWindowSeconds > 0 && now - it->when > static_cast<time_t>(g_ContextWindowSeconds))
+                break;
+            out.push_back(*it);
+        }
+        std::reverse(out.begin(), out.end());
+        return out;
+    }
+
+    std::string Lower(std::string text)
+    {
+        for (char& c : text)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    }
+
+    // Whole-word (or whole-phrase) match, so "lf" does not match "half".
+    bool ContainsPhrase(const std::string& hay, const std::string& phrase)
+    {
+        size_t pos = 0;
+        while ((pos = hay.find(phrase, pos)) != std::string::npos)
+        {
+            const bool startOk = pos == 0 || !std::isalnum(static_cast<unsigned char>(hay[pos - 1]));
+            const size_t end = pos + phrase.size();
+            const bool endOk = end >= hay.size() || !std::isalnum(static_cast<unsigned char>(hay[end]));
+            if (startOk && endOk)
+                return true;
+            pos = end;
+        }
+        return false;
+    }
+
+    void AppendList(std::string& list, const std::string& item)
+    {
+        if (!list.empty())
+            list += ", ";
+        list += item;
+    }
+
+    std::string QuestTitle(Player* bot, Quest const* quest)
+    {
+        std::string title = quest->GetTitle();
+        if (auto const* locale = sObjectMgr->GetQuestLocale(quest->GetQuestId()))
+        {
+            int locIdx = bot->GetSession() ? bot->GetSession()->GetSessionDbLocaleIndex() : -1;
+            if (locIdx >= 0)
+                ObjectMgr::GetLocaleString(locale->Title, locIdx, title);
+        }
+        return title;
+    }
+
+    int32 QuestLevelFor(Player* bot, Quest const* quest)
+    {
+        int32 level = quest->GetQuestLevel();
+        return level > 0 ? level : int32(bot->GetLevel());
+    }
+
+    bool IsGrey(Player* bot, Quest const* quest)
+    {
+        return QuestLevelFor(bot, quest) <= int32(Acore::XP::GetGrayLevel(bot->GetLevel()));
+    }
+
+    // "Gold Dust 4/10, Large Candle 6/8" for an unfinished quest.
+    std::string QuestProgress(Quest const* quest, QuestStatusData const& status)
+    {
+        std::string progress;
+        for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+        {
+            const int32 entry = quest->RequiredNpcOrGo[i];
+            const uint32 need = quest->RequiredNpcOrGoCount[i];
+            if (!entry || !need)
+                continue;
+
+            std::string name;
+            if (entry > 0)
+            {
+                if (CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(uint32(entry)))
+                    name = creature->Name;
+            }
+            else if (GameObjectTemplate const* object = sObjectMgr->GetGameObjectTemplate(uint32(-entry)))
+                name = object->name;
+
+            if (!name.empty())
+                AppendList(progress, name + " " + std::to_string(std::min<uint32>(status.CreatureOrGOCount[i], need)) +
+                                         "/" + std::to_string(need));
+        }
+
+        for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        {
+            const uint32 itemId = quest->RequiredItemId[i];
+            const uint32 need = quest->RequiredItemCount[i];
+            if (!itemId || !need)
+                continue;
+
+            if (ItemTemplate const* item = sObjectMgr->GetItemTemplate(itemId))
+                AppendList(progress, item->Name1 + " " + std::to_string(std::min<uint32>(status.ItemCount[i], need)) +
+                                         "/" + std::to_string(need));
+        }
+        return progress;
+    }
+
+    std::string ZoneName(int32 zoneOrSort)
+    {
+        if (zoneOrSort <= 0)
+            return "";
+        if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(uint32(zoneOrSort)))
+            return PlayerbotAI::GetLocalizedAreaName(area);
+        return "";
+    }
+}
+
+// --------------------------------------------------------------------------
+// Line store
+
+std::string OllamaContext_Key(ChatChannelSourceLocal source, const std::string& channelName,
+                              uint32_t guildId, uint32_t groupLow, uint32_t zoneId, uint32_t teamId)
+{
+    switch (source)
+    {
+        case SRC_GUILD_LOCAL:
+        case SRC_OFFICER_LOCAL:
+            return guildId ? "guild:" + std::to_string(guildId) : std::string();
+        case SRC_PARTY_LOCAL:
+        case SRC_RAID_LOCAL:
+            return groupLow ? "group:" + std::to_string(groupLow) : std::string();
+        case SRC_GENERAL_LOCAL:
+            return channelName.empty() ? std::string()
+                                       : "channel:" + std::to_string(teamId) + ":" + channelName;
+        case SRC_SAY_LOCAL:
+        case SRC_YELL_LOCAL:
+            return "say:" + std::to_string(zoneId);
+        default:
+            return "";
+    }
+}
+
+std::string OllamaContext_Where(ChatChannelSourceLocal source, const std::string& channelName)
+{
+    switch (source)
+    {
+        case SRC_GUILD_LOCAL:
+        case SRC_OFFICER_LOCAL:
+            return "in guild chat";
+        case SRC_PARTY_LOCAL:
+        case SRC_RAID_LOCAL:
+            return "in party chat";
+        case SRC_GENERAL_LOCAL:
+            return channelName.empty() ? "in a public channel" : "in " + channelName;
+        case SRC_YELL_LOCAL:
+            return "yelling";
+        default:
+            return "out loud";
+    }
+}
+
+void OllamaContext_NoteChannelLine(const std::string& key, const std::string& speaker, const std::string& text)
+{
+    if (key.empty() || text.empty())
+        return;
+    std::lock_guard<std::mutex> lock(g_contextMutex);
+    Push(g_channelLines[key], ContextLine{ time(nullptr), speaker, text });
+}
+
+void OllamaContext_NoteOwnLine(uint64_t botGuid, const std::string& where, const std::string& text)
+{
+    if (!botGuid || text.empty())
+        return;
+    std::lock_guard<std::mutex> lock(g_contextMutex);
+    Push(g_ownLines[botGuid], ContextLine{ time(nullptr), where, text });
+}
+
+std::string OllamaContext_ChannelSection(const std::string& key)
+{
+    if (!g_ContextChannelLines || key.empty())
+        return "";
+
+    const time_t now = time(nullptr);
+    std::vector<ContextLine> lines;
+    {
+        std::lock_guard<std::mutex> lock(g_contextMutex);
+        auto it = g_channelLines.find(key);
+        if (it == g_channelLines.end())
+            return "";
+        lines = Recent(it->second, g_ContextChannelLines, now);
+    }
+    if (lines.empty())
+        return "";
+
+    std::string out = "Recent messages in this chat, oldest first:\n";
+    for (const ContextLine& line : lines)
+        out += "- " + line.who + ": " + line.text + "\n";
+    return out;
+}
+
+std::string OllamaContext_OwnSection(uint64_t botGuid)
+{
+    if (!g_ContextOwnLines || !botGuid)
+        return "";
+
+    const time_t now = time(nullptr);
+    std::vector<ContextLine> lines;
+    {
+        std::lock_guard<std::mutex> lock(g_contextMutex);
+        auto it = g_ownLines.find(botGuid);
+        if (it == g_ownLines.end())
+            return "";
+        lines = Recent(it->second, g_ContextOwnLines, now);
+    }
+    if (lines.empty())
+        return "";
+
+    std::string out = "\nThings you said recently, oldest first:\n";
+    for (const ContextLine& line : lines)
+        out += "- (" + Ago(now, line.when) + ", " + line.who + ") " + line.text + "\n";
+    return out;
+}
+
+// --------------------------------------------------------------------------
+// Snapshot sections
+
+std::string OllamaContext_Activity(Player* bot)
+{
+    if (!g_SnapshotIncludeActivity || !bot)
+        return "";
+    PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+    if (!botAI)
+        return "";
+
+    std::string what;
+    Player* master = botAI->GetMaster();
+    if (bot->IsInCombat())
+        what = "in the middle of a fight";
+    else if (bot->IsInFlight())
+        what = "on a flight";
+    else if (master && master != bot && OllamaIsRealPlayer(master))
+        what = "adventuring together with " + master->GetName();
+    else
+    {
+        NewRpgInfo& info = botAI->rpgInfo;
+        switch (info.GetStatus())
+        {
+            case RPG_DO_QUEST:
+            {
+                auto const* quest = std::get_if<NewRpgInfo::DoQuest>(&info.data);
+                if (quest && quest->quest)
+                    what = "working on the quest \"" + QuestTitle(bot, quest->quest) + "\"";
+                else
+                    what = "questing";
+                break;
+            }
+            case RPG_GO_GRIND:
+                what = "heading out to fight mobs for experience";
+                break;
+            case RPG_GO_CAMP:
+                what = "heading back to the nearest town";
+                break;
+            case RPG_WANDER_RANDOM:
+                what = "wandering around the area";
+                break;
+            case RPG_WANDER_NPC:
+            {
+                std::string name;
+                if (auto const* wander = std::get_if<NewRpgInfo::WanderNpc>(&info.data))
+                {
+                    const ObjectGuid guid = wander->npcOrGo;
+                    if (guid.IsCreature())
+                    {
+                        if (CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(guid.GetEntry()))
+                            name = creature->Name;
+                    }
+                    else if (guid.IsGameObject())
+                    {
+                        if (GameObjectTemplate const* object = sObjectMgr->GetGameObjectTemplate(guid.GetEntry()))
+                            name = object->name;
+                    }
+                }
+                what = name.empty() ? "visiting the locals" : "on your way over to " + name;
+                break;
+            }
+            case RPG_TRAVEL_FLIGHT:
+                what = "on your way to the flight master";
+                break;
+            case RPG_REST:
+                what = "taking a break";
+                break;
+            case RPG_OUTDOOR_PVP:
+                what = "fighting over a world PvP objective";
+                break;
+            default:
+                what = "not doing anything in particular";
+                break;
+        }
+    }
+    return "What you are doing right now: " + what + ".\n";
+}
+
+std::string OllamaContext_Quests(Player* bot)
+{
+    std::string out;
+    if (!bot)
+        return out;
+
+    auto const& statusMap = bot->getQuestStatusMap();
+    const int32 level = int32(bot->GetLevel());
+    const int32 grey = int32(Acore::XP::GetGrayLevel(bot->GetLevel()));
+
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        const uint32 questId = bot->GetQuestSlotQuestId(slot);
+        if (!questId)
+            continue;
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest)
+            continue;
+
+        const int32 questLevel = QuestLevelFor(bot, quest);
+        const int32 diff = questLevel - level;
+        const char* colour = diff >= 5    ? "red, far too hard"
+                           : diff >= 3    ? "orange, hard"
+                           : diff >= -2   ? "yellow"
+                           : questLevel > grey ? "green, easy"
+                                               : "grey, an old leftover";
+
+        const std::string zone = ZoneName(quest->GetZoneOrSort());
+        out += "- \"" + QuestTitle(bot, quest) + "\" (level " + std::to_string(questLevel) +
+               (zone.empty() ? "" : ", " + zone) + ", " + colour + "): ";
+
+        auto it = statusMap.find(questId);
+        const QuestStatus status = it != statusMap.end() ? it->second.Status : QUEST_STATUS_NONE;
+        switch (status)
+        {
+            case QUEST_STATUS_COMPLETE:   out += "done, ready to turn in"; break;
+            case QUEST_STATUS_INCOMPLETE: out += "in progress"; break;
+            case QUEST_STATUS_FAILED:     out += "failed"; break;
+            default:                      out += "in your quest log"; break;
+        }
+
+        // The title alone left the model inventing what a quest asks for
+        // ("mostly gathering herbs" for a fetch quest), so give it the
+        // objective text and, while unfinished, the counts.
+        if (status == QUEST_STATUS_INCOMPLETE || status == QUEST_STATUS_COMPLETE)
+        {
+            std::string objective = quest->GetObjectives();
+            if (objective.size() > 160)
+            {
+                const size_t cut = objective.rfind(' ', 160);
+                objective = objective.substr(0, cut == std::string::npos ? 160 : cut) + "...";
+            }
+            if (!objective.empty())
+                out += ". Objective: " + objective;
+        }
+        if (status == QUEST_STATUS_INCOMPLETE && it != statusMap.end())
+        {
+            const std::string progress = QuestProgress(quest, it->second);
+            if (!progress.empty())
+                out += " Progress: " + progress + ".";
+        }
+        out += "\n";
+    }
+    return out;
+}
+
+std::string OllamaContext_Professions(Player* bot)
+{
+    if (!g_SnapshotIncludeProfessions || !bot)
+        return "";
+
+    static const uint32 primary[] = { SKILL_ALCHEMY, SKILL_BLACKSMITHING, SKILL_ENCHANTING, SKILL_ENGINEERING,
+                                      SKILL_HERBALISM, SKILL_INSCRIPTION, SKILL_JEWELCRAFTING, SKILL_LEATHERWORKING,
+                                      SKILL_MINING, SKILL_SKINNING, SKILL_TAILORING };
+    static const uint32 secondary[] = { SKILL_COOKING, SKILL_FIRST_AID, SKILL_FISHING };
+
+    auto list = [bot](auto const& skills)
+    {
+        std::string out;
+        for (uint32 skill : skills)
+        {
+            if (!bot->HasSkill(skill))
+                continue;
+            SkillLineEntry const* entry = sSkillLineStore.LookupEntry(skill);
+            if (!entry)
+                continue;
+            AppendList(out, std::string(entry->name[0]) + " " + std::to_string(bot->GetSkillValue(skill)) + "/" +
+                                std::to_string(bot->GetMaxSkillValue(skill)));
+        }
+        return out;
+    };
+
+    const std::string main = list(primary);
+    const std::string other = list(secondary);
+    if (main.empty() && other.empty())
+        return "";
+    return "Professions: " + (main.empty() ? std::string("none") : main) +
+           (other.empty() ? std::string() : ". Secondary skills: " + other) + ".\n";
+}
+
+std::string OllamaContext_Gear(Player* bot)
+{
+    if (!g_SnapshotIncludeGear || !bot)
+        return "";
+
+    static const char* const slotNames[EQUIPMENT_SLOT_END] = {
+        "Head", "Neck", "Shoulders", "Shirt", "Chest", "Waist", "Legs", "Feet", "Wrists", "Hands",
+        "Ring", "Ring", "Trinket", "Trinket", "Back", "Main hand", "Off hand", "Ranged", "Tabard" };
+
+    std::string list;
+    uint32 total = 0;
+    uint32 counted = 0;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
+            continue;   // cosmetic, and not worth the tokens
+        Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item)
+            continue;
+        ItemTemplate const* proto = item->GetTemplate();
+        if (!proto)
+            continue;
+        total += proto->ItemLevel;
+        ++counted;
+        AppendList(list, std::string(slotNames[slot]) + ": " + proto->Name1 + " (" + std::to_string(proto->ItemLevel) + ")");
+    }
+    if (!counted)
+        return "Your gear: nothing equipped.\n";
+    return "Your gear (average item level " + std::to_string(total / counted) + "): " + list + ".\n";
+}
+
+std::string OllamaContext_Bags(Player* bot)
+{
+    if (!g_SnapshotIncludeBags || !bot)
+        return "";
+
+    std::map<uint32, uint32> counts;   // item entry -> count
+    uint32 junk = 0;
+    uint32 freeSlots = 0;
+
+    auto visit = [&](Item* item)
+    {
+        if (!item)
+        {
+            ++freeSlots;
+            return;
+        }
+        ItemTemplate const* proto = item->GetTemplate();
+        if (!proto || proto->ItemId == 6948)   // the hearthstone says nothing
+            return;
+        if (proto->Quality == ITEM_QUALITY_POOR)
+        {
+            ++junk;
+            return;
+        }
+        counts[proto->ItemId] += item->GetCount();
+    };
+
+    for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
+        visit(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, i));
+    for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+        if (Bag* bag = bot->GetBagByPos(b))
+            for (uint32 j = 0; j < bag->GetBagSize(); ++j)
+                visit(bag->GetItemByPos(uint8(j)));
+
+    struct Entry
+    {
+        int         rank;
+        std::string text;
+    };
+    std::vector<Entry> entries;
+    for (auto const& [itemId, count] : counts)
+    {
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+        if (!proto)
+            continue;
+        int rank = 4;
+        std::string text = proto->Name1;
+        switch (proto->Class)
+        {
+            case ITEM_CLASS_WEAPON:
+            case ITEM_CLASS_ARMOR:
+                rank = 0;
+                text += " (item level " + std::to_string(proto->ItemLevel) + ")";
+                break;
+            case ITEM_CLASS_CONSUMABLE: rank = 1; break;
+            case ITEM_CLASS_QUEST:      rank = 2; break;
+            case ITEM_CLASS_TRADE_GOODS: rank = 3; break;
+            default: break;
+        }
+        if (count > 1)
+            text += " x" + std::to_string(count);
+        entries.push_back({ rank, text });
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](Entry const& a, Entry const& b) { return a.rank < b.rank; });
+
+    std::string list;
+    const size_t shown = std::min<size_t>(entries.size(), g_SnapshotMaxBagEntries);
+    for (size_t i = 0; i < shown; ++i)
+        AppendList(list, entries[i].text);
+    if (entries.size() > shown)
+        AppendList(list, std::to_string(entries.size() - shown) + " other things");
+    if (junk)
+        AppendList(list, std::to_string(junk) + " grey junk item" + (junk == 1 ? "" : "s"));
+
+    return "In your bags: " + (list.empty() ? std::string("nothing") : list) +
+           ". Free bag slots: " + std::to_string(freeSlots) + ".\n";
+}
+
+// --------------------------------------------------------------------------
+// Group calls and help offers
+
+bool OllamaContext_IsJoinOpportunity(const std::string& message)
+{
+    static const char* const phrases[] = {
+        "anyone for", "anyone want", "anyone wanna", "anyone up for", "anyone keen", "anyone free",
+        "anyone around", "anybody want", "anybody up for", "who wants", "whos up for", "who's up for",
+        "lfg", "lfm", "lf1m", "lf2m", "lf3m", "lf4m", "lf", "looking for group", "looking for more",
+        "need a group", "need group", "wanna group", "want to group", "group up", "party up", "join me",
+        "any takers", "need help", "need a hand", "want help", "want a hand", "need any help", "can help",
+        "help you", "help me", "help with", "come help" };
+
+    const std::string lower = Lower(message);
+    for (const char* phrase : phrases)
+        if (ContainsPhrase(lower, phrase))
+            return true;
+    return false;
+}
+
+std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes)
+{
+    outYes = false;
+    if (!g_GroupCallEnable || !bot || !player)
+        return "";
+
+    if (Group* group = bot->GetGroup())
+    {
+        if (group == player->GetGroup())
+            return "";
+        return " You are already in a group with other people, so you can't join " + player->GetName() +
+               " right now.";
+    }
+    if (bot->GetTeamId() != player->GetTeamId())
+        return "";
+    // Playerbots refuses an invite from anyone more than this many levels
+    // below the bot (GroupInvitationPermission = 1), so never promise it.
+    if (int32(bot->GetLevel()) - int32(player->GetLevel()) > int32(g_GroupCallMaxLevelAbove))
+        return "";
+    if (bot->InBattleground() || bot->InBattlegroundQueue())
+        return "";
+
+    // A quest that fits what was asked, or where the player is, or where the
+    // bot is. Named quests (by a word of the title in the message) win.
+    const std::string lower = Lower(message);
+    Quest const* best = nullptr;
+    int bestScore = 0;
+    auto const& statusMap = bot->getQuestStatusMap();
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        const uint32 questId = bot->GetQuestSlotQuestId(slot);
+        if (!questId)
+            continue;
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest || IsGrey(bot, quest))
+            continue;
+        auto it = statusMap.find(questId);
+        if (it == statusMap.end() || it->second.Status != QUEST_STATUS_INCOMPLETE)
+            continue;
+
+        int score = 0;
+        const std::string title = Lower(QuestTitle(bot, quest));
+        size_t start = 0;
+        while (start < title.size() && score < 3)
+        {
+            size_t end = start;
+            while (end < title.size() && std::isalnum(static_cast<unsigned char>(title[end])))
+                ++end;
+            if (end - start >= 4 && ContainsPhrase(lower, title.substr(start, end - start)))
+                score = 3;
+            start = end + 1;
+        }
+        const int32 zone = quest->GetZoneOrSort();
+        if (!score && zone > 0 && uint32(zone) == player->GetZoneId())
+            score = 2;
+        if (!score && zone > 0 && uint32(zone) == bot->GetZoneId())
+            score = 1;
+        if (score > bestScore)
+        {
+            bestScore = score;
+            best = quest;
+        }
+    }
+
+    const uint32 chance = best ? g_GroupCallYesChanceWithQuest : g_GroupCallYesChance;
+    if (chance == 0 || urand(1, 100) > chance)
+        return "";
+
+    outYes = true;
+    std::string out = " " + player->GetName() +
+                      " is looking for company or offering help, and you want to team up with them. "
+                      "Say yes in a few words and ask them to invite you";
+    if (best)
+    {
+        std::string progress;
+        auto it = statusMap.find(best->GetQuestId());
+        if (it != statusMap.end())
+            progress = QuestProgress(best, it->second);
+        out += ", and mention you still need to finish \"" + QuestTitle(bot, best) + "\"" +
+               (progress.empty() ? std::string() : " (" + progress + ")");
+    }
+    out += ".";
+    return out;
+}
