@@ -572,6 +572,77 @@ std::string OllamaContext_Bags(Player* bot)
 }
 
 // --------------------------------------------------------------------------
+// Place questions
+
+namespace
+{
+    // The message names this place: the whole name, or one distinctive word of
+    // it ("redridge" for Redridge Mountains, "stormwind" for Stormwind City).
+    bool MentionsPlace(const std::string& lowerMessage, const std::string& placeName)
+    {
+        if (placeName.empty())
+            return false;
+        const std::string name = Lower(placeName);
+        if (ContainsPhrase(lowerMessage, name))
+            return true;
+
+        static const char* const generic[] = { "forest", "mountains", "mountain", "city", "isle", "island", "woods",
+                                               "hills", "highlands", "valley", "marsh", "peaks", "plains", "coast",
+                                               "fields", "glade", "river", "shores", "sound", "basin", "gorge",
+                                               "the", "keep", "camp", "village", "outpost", "lake" };
+        size_t start = 0;
+        while (start < name.size())
+        {
+            size_t end = start;
+            while (end < name.size() && std::isalnum(static_cast<unsigned char>(name[end])))
+                ++end;
+            const std::string word = name.substr(start, end - start);
+            bool isGeneric = false;
+            for (const char* g : generic)
+                if (word == g)
+                    isGeneric = true;
+            if (word.size() >= 5 && !isGeneric && ContainsPhrase(lowerMessage, word))
+                return true;
+            start = end + 1;
+        }
+        return false;
+    }
+
+    std::string AreaName(uint32 areaId)
+    {
+        if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaId))
+            return PlayerbotAI::GetLocalizedAreaName(area);
+        return "";
+    }
+}
+
+int OllamaContext_PlaceRelevance(Player* bot, const std::string& message)
+{
+    if (!bot)
+        return 0;
+    const std::string lower = Lower(message);
+    if (MentionsPlace(lower, AreaName(bot->GetZoneId())) || MentionsPlace(lower, AreaName(bot->GetAreaId())))
+        return 2;
+
+    auto const& statusMap = bot->getQuestStatusMap();
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        const uint32 questId = bot->GetQuestSlotQuestId(slot);
+        if (!questId)
+            continue;
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest || IsGrey(bot, quest))
+            continue;
+        auto it = statusMap.find(questId);
+        if (it == statusMap.end() || it->second.Status != QUEST_STATUS_INCOMPLETE)
+            continue;
+        if (MentionsPlace(lower, ZoneName(quest->GetZoneOrSort())))
+            return 1;
+    }
+    return 0;
+}
+
+// --------------------------------------------------------------------------
 // Chat links
 
 std::string OllamaContext_LinkNames(Player* bot, const std::string& text)

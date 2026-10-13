@@ -45,6 +45,11 @@ bool OllamaContext_IsJoinOpportunity(const std::string& message);
 // optionally in [brackets]); at most three links per line.
 std::string OllamaContext_LinkNames(Player* bot, const std::string& text);
 
+// How well a bot fits a question about a place ("anyone in darnassus?"):
+// 2 = it is in the zone or area named, 1 = it has an unfinished quest there,
+// 0 = no place in the message matches it.
+int OllamaContext_PlaceRelevance(Player* bot, const std::string& message);
+
 // Decides whether this bot says yes and returns the prompt instruction for it
 // (empty when there is nothing to add). outYes is set when the bot accepts.
 std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes);

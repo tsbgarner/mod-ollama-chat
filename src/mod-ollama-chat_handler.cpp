@@ -1669,6 +1669,44 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     }
 
     
+    // A question about a place ("anyone in darnassus?") is answered by the bots
+    // that are there, then by bots with quests there, rather than by whoever the
+    // random pick lands on, and they answer instead of a chorus of "nope".
+    // Skipped when a bot is named, for whispers, and for bot senders.
+    if (!senderIsBot && sourceLocal != SRC_WHISPER_LOCAL)
+    {
+        bool named = false;
+        for (Player* bot : candidateBots)
+            if (bot && OllamaFindBotNameMention(trimmedMsg, bot->GetName()) != std::string::npos)
+                named = true;
+
+        if (!named)
+        {
+            std::vector<std::pair<int, Player*>> placed;
+            for (Player* bot : candidateBots)
+            {
+                if (!bot || (g_DisableRepliesInCombat && bot->IsInCombat()))
+                    continue;
+                if (const int score = OllamaContext_PlaceRelevance(bot, trimmedMsg))
+                    placed.emplace_back(score, bot);
+            }
+            if (!placed.empty())
+            {
+                std::shuffle(placed.begin(), placed.end(), std::mt19937(std::random_device{}()));
+                std::stable_sort(placed.begin(), placed.end(),
+                                 [](auto const& a, auto const& b) { return a.first > b.first; });
+                if (placed.size() > g_MaxBotsToPick)
+                    placed.resize(std::max<uint32_t>(g_MaxBotsToPick, 1));
+                finalCandidates.clear();
+                for (auto const& entry : placed)
+                    finalCandidates.push_back(entry.second);
+                if (g_DebugEnabled)
+                    LOG_INFO("module.ollamachat", "[Ollama Chat] Place question: {} bot(s) there or questing there answer.",
+                             finalCandidates.size());
+            }
+        }
+    }
+
     if (finalCandidates.empty())
     {
         if(g_DebugEnabled)
