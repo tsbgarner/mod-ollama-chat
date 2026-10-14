@@ -975,24 +975,33 @@ std::string ChatHandler_GetCombatSummary(Player* bot)
     // Class-specific resource reporting
     auto classId = bot->getClass();
 
+    // Health and power as the player sees them. Health and mana are percentages
+    // marked "low" under 30%, which the model can talk about; raw numbers it misread.
+    // Rage and runic power are stored x10, so 703/1000 is 70 of 100 in game.
+    auto percent = [](uint32 cur, uint32 max) { return max ? static_cast<uint32>(cur * 100ull / max) : 0u; };
     auto printResource = [&](std::ostringstream& oss) {
+        const uint32 health = percent(bot->GetHealth(), bot->GetMaxHealth());
+        oss << "Health: " << health << "%" << (health < 30 ? " (low)" : "");
         switch (classId)
         {
             case CLASS_WARRIOR:
-                oss << ", Rage: " << bot->GetPower(POWER_RAGE) << "/" << bot->GetMaxPower(POWER_RAGE);
+                oss << ", Rage: " << bot->GetPower(POWER_RAGE) / 10 << "/" << bot->GetMaxPower(POWER_RAGE) / 10;
                 break;
             case CLASS_ROGUE:
                 oss << ", Energy: " << bot->GetPower(POWER_ENERGY) << "/" << bot->GetMaxPower(POWER_ENERGY);
                 break;
             case CLASS_DEATH_KNIGHT:
-                oss << ", Runic Power: " << bot->GetPower(POWER_RUNIC_POWER) << "/" << bot->GetMaxPower(POWER_RUNIC_POWER);
+                oss << ", Runic Power: " << bot->GetPower(POWER_RUNIC_POWER) / 10 << "/" << bot->GetMaxPower(POWER_RUNIC_POWER) / 10;
                 break;
             case CLASS_HUNTER:
                 oss << ", Focus: " << bot->GetPower(POWER_FOCUS) << "/" << bot->GetMaxPower(POWER_FOCUS);
                 break;
             default: // Mana classes
                 if (bot->GetMaxPower(POWER_MANA) > 0)
-                    oss << ", Mana: " << bot->GetPower(POWER_MANA) << "/" << bot->GetMaxPower(POWER_MANA);
+                {
+                    const uint32 mana = percent(bot->GetPower(POWER_MANA), bot->GetMaxPower(POWER_MANA));
+                    oss << ", Mana: " << mana << "%" << (mana < 30 ? " (low)" : "");
+                }
                 break;
         }
     };

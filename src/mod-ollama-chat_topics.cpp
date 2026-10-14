@@ -44,6 +44,17 @@ namespace
 {
     using Clock = std::chrono::steady_clock;
 
+    // Copper as players write it: "60c", "1s 20c", "3g 5s".
+    std::string MoneyText(uint64 copper)
+    {
+        const uint64 g = copper / 10000, s = copper / 100 % 100, c = copper % 100;
+        std::string out;
+        if (g) out += std::to_string(g) + "g";
+        if (s) out += (out.empty() ? "" : " ") + std::to_string(s) + "s";
+        if (c || out.empty()) out += (out.empty() ? "" : " ") + std::to_string(c) + "c";
+        return out;
+    }
+
     // Acore::AnyUnitInObjectRangeCheck filters out anything not alive, which
     // would make the corpse topic below unreachable. A fresh corpse is one of
     // the more interesting things a bot can remark on, so keep the dead.
@@ -585,11 +596,17 @@ namespace
                     Add(out, TopicCategory::Self, "bag_item", g_EnvCommentBagItem,
                         SafeFormat(PickOne(g_EnvCommentBagItem), fmt::arg("item_name", name)));
 
-                if (!g_EnvCommentBagItemSell.empty() && item->GetCount() > 1)
+                // Only what a random bot can actually sell: "sendmail [item]" whispered to it
+                // mails the stack cash on delivery at vendor sell price x count, so the line
+                // quotes that price and says how to buy.
+                const uint64 price = uint64(item->GetTemplate()->SellPrice) * item->GetCount();
+                if (!g_EnvCommentBagItemSell.empty() && item->GetCount() > 1 && price)
                     Add(out, TopicCategory::Self, "bag_item_sell", g_EnvCommentBagItemSell,
                         SafeFormat(PickOne(g_EnvCommentBagItemSell),
                                    fmt::arg("item_name", name),
-                                   fmt::arg("item_count", item->GetCount())));
+                                   fmt::arg("item_count", item->GetCount())) +
+                            " The price is " + MoneyText(price) + " for all " + std::to_string(item->GetCount()) +
+                            "; say that price exactly. A buyer whispers you \"sendmail\" with the item link and you mail it, cash on delivery.");
             }
         }
 
