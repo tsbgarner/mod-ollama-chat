@@ -993,9 +993,6 @@ std::string ChatHandler_GetCombatSummary(Player* bot)
             case CLASS_DEATH_KNIGHT:
                 oss << ", Runic Power: " << bot->GetPower(POWER_RUNIC_POWER) / 10 << "/" << bot->GetMaxPower(POWER_RUNIC_POWER) / 10;
                 break;
-            case CLASS_HUNTER:
-                oss << ", Focus: " << bot->GetPower(POWER_FOCUS) << "/" << bot->GetMaxPower(POWER_FOCUS);
-                break;
             default: // Mana classes
                 if (bot->GetMaxPower(POWER_MANA) > 0)
                 {
