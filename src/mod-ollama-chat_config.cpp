@@ -206,6 +206,7 @@ std::vector<std::string> g_EnvCommentGroupNeed;
 // --------------------------------------------
 bool     g_SnapshotIncludeSpells = false;
 bool     g_SnapshotIncludeActivity = true;
+bool     g_SnapshotIncludeSelfState = true;
 bool     g_SnapshotIncludeProfessions = true;
 bool     g_SnapshotIncludeGear = true;
 bool     g_SnapshotIncludeBags = true;
@@ -846,6 +847,7 @@ void LoadOllamaChatConfig()
     // --- Snapshot limits -------------------------------------------------
     g_SnapshotIncludeSpells           = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeSpells", false);
     g_SnapshotIncludeActivity         = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeActivity", true);
+    g_SnapshotIncludeSelfState        = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeSelfState", true);
     g_SnapshotIncludeProfessions      = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeProfessions", true);
     g_SnapshotIncludeGear             = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeGear", true);
     g_SnapshotIncludeBags             = sConfigMgr->GetOption<bool>("OllamaChat.Snapshot.IncludeBags", true);

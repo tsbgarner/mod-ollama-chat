@@ -1,5 +1,6 @@
 #include "mod-ollama-chat_events.h"
 #include "mod-ollama-chat_config.h"
+#include "mod-ollama-chat_context.h"
 #include "mod-ollama-chat_world.h"
 #include "mod-ollama-chat_expression.h"
 #include "mod-ollama-chat_dispatch.h"
@@ -353,7 +354,13 @@ ChatOnKill::ChatOnKill()
 void ChatOnKill::OnPlayerCreatureKill(Player* killer, Creature* victim)
 {
     if (killer && victim)
+    {
+        if (victim->isElite() || victim->GetCreatureTemplate()->rank == CREATURE_ELITE_RARE)
+            OllamaContext_NoteEvent(killer, std::string("killed ") +
+                                                (victim->GetCreatureTemplate()->rank == CREATURE_ELITE_RARE ? "the rare " : "the elite ") +
+                                                victim->GetName());
         eventChatter.DispatchGameEvent(killer, g_EventTypeDefeated, victim->GetName());
+    }
 }
 
 void ChatOnKill::OnPlayerPVPKill(Player* killer, Player* killed)
@@ -381,7 +388,10 @@ void ChatOnLoot::OnPlayerStoreNewItem(Player* player, Item* item, uint32 /*count
     ItemTemplate const* tmpl = item->GetTemplate();
 
     if (tmpl->Quality >= ITEM_QUALITY_UNCOMMON)
+    {
+        OllamaContext_NoteEvent(player, "got " + tmpl->Name1);
         eventChatter.DispatchGameEvent(player, g_EventTypeGotItem, tmpl->Name1);
+    }
 
     if (!player->GetGuild() || !g_EnableGuildEventChatter)
         return;
@@ -400,12 +410,18 @@ void ChatOnLoot::OnPlayerStoreNewItem(Player* player, Item* item, uint32 /*count
 // --------------------------------------------------------------------------
 
 ChatOnDeath::ChatOnDeath()
-    : PlayerScript("ChatOnDeath", { PLAYERHOOK_ON_PLAYER_JUST_DIED }) { }
+    : PlayerScript("ChatOnDeath", { PLAYERHOOK_ON_PLAYER_JUST_DIED, PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE }) { }
 
 void ChatOnDeath::OnPlayerJustDied(Player* player)
 {
     if (player)
         eventChatter.DispatchGameEvent(player, g_EventTypeDied, "");
+}
+
+void ChatOnDeath::OnPlayerKilledByCreature(Creature* killer, Player* killed)
+{
+    if (killer && killed)
+        OllamaContext_NoteEvent(killed, "died to " + killer->GetName());
 }
 
 // --------------------------------------------------------------------------
@@ -418,6 +434,7 @@ void ChatOnQuest::OnPlayerCompleteQuest(Player* player, Quest const* quest)
     if (!player || !quest)
         return;
 
+    OllamaContext_NoteEvent(player, "finished the quest \"" + quest->GetTitle() + "\"");
     eventChatter.DispatchGameEvent(player, g_EventTypeCompletedQuest, quest->GetTitle());
 
     if (player->GetGuild() && g_EnableGuildEventChatter &&
@@ -483,6 +500,7 @@ void ChatOnLevelUp::OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/)
         return;
 
     const std::string level = std::to_string(player->GetLevel());
+    OllamaContext_NoteEvent(player, "reached level " + level);
     eventChatter.DispatchGameEvent(player, g_EventTypeLeveledUp, level);
 
     if (player->GetGuild() && g_EnableGuildEventChatter && !g_GuildEventTypeLevelUp.empty())

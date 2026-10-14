@@ -37,6 +37,18 @@ std::string OllamaContext_Professions(Player* bot);
 std::string OllamaContext_Gear(Player* bot);
 std::string OllamaContext_Bags(Player* bot);
 
+// The bot's own state beyond the snapshot sections: the hour, where it is
+// heading, XP to the next level, gear durability, its pet, facts about the zone
+// it is in, and what happened to it in the last half hour.
+std::string OllamaContext_Self(Player* bot);
+
+// Quests the bot and the player both have open: "you're on Kobold Candles too?"
+std::string OllamaContext_SharedQuests(Player* bot, Player* player);
+
+// Things that happened to a bot, kept for half an hour: deaths, level-ups, good
+// loot, finished quests, elite kills. Safe to call from any thread.
+void OllamaContext_NoteEvent(Player* player, const std::string& text);
+
 // A real player asking for company or offering help ("anyone for Hogger?").
 bool OllamaContext_IsJoinOpportunity(const std::string& message);
 

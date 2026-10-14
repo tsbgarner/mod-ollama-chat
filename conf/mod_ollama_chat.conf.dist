@@ -1445,6 +1445,15 @@ OllamaChat.Snapshot.IncludeSpells = 0
 #        Default: 1
 OllamaChat.Snapshot.IncludeActivity = 1
 
+#    OllamaChat.Snapshot.IncludeSelfState
+#        More about the bot itself: the local time, where its current plan is
+#        taking it, XP to the next level, worn or broken gear, its pet, facts
+#        about the zone it is in (level range, towns, dungeons), what happened
+#        to it in the last half hour (deaths, level-ups, good loot, finished
+#        quests, elite kills), and quests it shares with the player talking.
+#        Default: 1
+OllamaChat.Snapshot.IncludeSelfState = 1
+
 #    OllamaChat.Snapshot.IncludeProfessions
 #        List the bot's professions and secondary skills with their levels.
 #        Default: 1

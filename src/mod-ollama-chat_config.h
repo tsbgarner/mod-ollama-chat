@@ -256,6 +256,7 @@ extern std::vector<std::string> g_EnvCommentGroupNeed;
 // --------------------------------------------
 extern bool     g_SnapshotIncludeSpells;
 extern bool     g_SnapshotIncludeActivity;
+extern bool     g_SnapshotIncludeSelfState;
 extern bool     g_SnapshotIncludeProfessions;
 extern bool     g_SnapshotIncludeGear;
 extern bool     g_SnapshotIncludeBags;

@@ -50,6 +50,7 @@ class ChatOnDeath : public PlayerScript
 public:
     ChatOnDeath();
     void OnPlayerJustDied(Player* player) override;
+    void OnPlayerKilledByCreature(Creature* killer, Player* killed) override;
 };
 
 class ChatOnQuest : public PlayerScript

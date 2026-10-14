@@ -1070,7 +1070,7 @@ std::string GenerateBotGameStateSnapshot(Player* bot)
         fmt::arg("quests", quests),
         fmt::arg("los", los),
         fmt::arg("players", players),
-        fmt::arg("activity", OllamaContext_Activity(bot)),
+        fmt::arg("activity", OllamaContext_Activity(bot) + OllamaContext_Self(bot)),
         fmt::arg("professions", OllamaContext_Professions(bot)),
         fmt::arg("gear", OllamaContext_Gear(bot)),
         fmt::arg("bags", OllamaContext_Bags(bot))
@@ -1794,6 +1794,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         std::string prompt = GenerateBotPrompt(bot, msg, player);
         if (prompt.empty())
             continue;
+        prompt += OllamaContext_SharedQuests(bot, player);
 
         bool joinYes = false;
         if (joinOpportunity)

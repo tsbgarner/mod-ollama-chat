@@ -7,6 +7,8 @@
 #include "Formulas.h"
 #include "Group.h"
 #include "Item.h"
+#include "MapMgr.h"
+#include "Pet.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -14,9 +16,11 @@
 #include "QuestDef.h"
 #include "Random.h"
 #include "SharedDefines.h"
+#include "World.h"
 #include "WorldSession.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <deque>
 #include <map>
@@ -841,4 +845,278 @@ std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std
     }
     out += ".";
     return out;
+}
+
+// --------------------------------------------------------------------------
+// The bot's own state
+
+namespace
+{
+    struct EventLine
+    {
+        time_t      when;
+        std::string text;
+    };
+
+    constexpr time_t kEventWindow = 30 * 60;
+    constexpr size_t kEventsKept  = 6;
+
+    std::mutex g_eventMutex;
+    std::unordered_map<uint64_t, std::deque<EventLine>> g_events;
+
+    uint32 Percent(uint32 cur, uint32 max)
+    {
+        return max ? static_cast<uint32>(uint64(cur) * 100 / max) : 0;
+    }
+
+    std::string ClockText()
+    {
+        const time_t now = time(nullptr);
+        std::tm local{};
+        localtime_r(&now, &local);
+        char buf[8];
+        std::strftime(buf, sizeof(buf), "%H:%M", &local);
+        return buf;
+    }
+
+    // "north-east" from the bot to a point, using the map's axes (+x north, +y west).
+    std::string Direction(Player* bot, float x, float y)
+    {
+        static const char* const names[] = { "north", "north-west", "west", "south-west",
+                                              "south", "south-east", "east", "north-east" };
+        float angle = std::atan2(y - bot->GetPositionY(), x - bot->GetPositionX());
+        if (angle < 0)
+            angle += 2 * float(M_PI);
+        const int sector = int((angle + float(M_PI) / 8) / (float(M_PI) / 4)) % 8;
+        return names[sector];
+    }
+
+    std::string PlaceName(uint32 mapId, float x, float y, float z)
+    {
+        uint32 zoneId = 0, areaId = 0;
+        sMapMgr->GetZoneAndAreaId(PHASEMASK_NORMAL, zoneId, areaId, mapId, x, y, z);
+        const std::string zone = ZoneName(int32(zoneId));
+        const std::string area = areaId != zoneId ? ZoneName(int32(areaId)) : "";
+        if (!area.empty() && !zone.empty())
+            return area + " in " + zone;
+        return zone.empty() ? area : zone;
+    }
+
+    // Where the bot's current playerbots plan is taking it.
+    std::string Heading(Player* bot)
+    {
+        PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+        if (!botAI || bot->IsInFlight())
+            return "";
+
+        NewRpgInfo& info = botAI->rpgInfo;
+        WorldPosition const* pos = nullptr;
+        if (auto const* grind = std::get_if<NewRpgInfo::GoGrind>(&info.data))
+            pos = &grind->pos;
+        else if (auto const* camp = std::get_if<NewRpgInfo::GoCamp>(&info.data))
+            pos = &camp->pos;
+        else if (auto const* quest = std::get_if<NewRpgInfo::DoQuest>(&info.data))
+            pos = &quest->pos;
+        else if (auto const* flight = std::get_if<NewRpgInfo::TravelFlight>(&info.data))
+        {
+            if (!flight->path.empty())
+                if (TaxiNodesEntry const* node = sTaxiNodesStore.LookupEntry(flight->path.back()))
+                    if (node->name[0] && *node->name[0])
+                        return std::string("Where you are heading: taking a flight to ") + node->name[0] + ".\n";
+            pos = &flight->flightMasterPos;
+        }
+        if (!pos || pos->GetMapId() != bot->GetMapId() || (pos->GetPositionX() == 0 && pos->GetPositionY() == 0))
+            return "";
+
+        const float yards = bot->GetDistance2d(pos->GetPositionX(), pos->GetPositionY());
+        if (yards < 40)
+            return "";
+        const std::string place = PlaceName(pos->GetMapId(), pos->GetPositionX(), pos->GetPositionY(), pos->GetPositionZ());
+        if (place.empty())
+            return "";
+        return "Where you are heading: " + place + ", about " + std::to_string(int(yards / 10 + 0.5f) * 10) +
+               " yards " + Direction(bot, pos->GetPositionX(), pos->GetPositionY()) + ".\n";
+    }
+
+    std::string Experience(Player* bot)
+    {
+        if (bot->GetLevel() >= sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL))
+            return "";
+        const uint32 xp = bot->GetUInt32Value(PLAYER_XP);
+        const uint32 next = bot->GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
+        if (!next)
+            return "";
+        std::string out = "Experience: " + std::to_string(Percent(xp, next)) + "% of the way to level " +
+                          std::to_string(bot->GetLevel() + 1);
+        if (bot->GetRestBonus() > 0)
+            out += ", rested";
+        return out + ".\n";
+    }
+
+    std::string Durability(Player* bot)
+    {
+        uint32 lowest = 100;
+        bool broken = false;
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+        {
+            Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            if (!item)
+                continue;
+            const uint32 max = item->GetUInt32Value(ITEM_FIELD_MAXDURABILITY);
+            if (!max)
+                continue;
+            const uint32 cur = item->GetUInt32Value(ITEM_FIELD_DURABILITY);
+            broken = broken || cur == 0;
+            lowest = std::min(lowest, Percent(cur, max));
+        }
+        if (broken)
+            return "Gear condition: something you wear is broken; you need a repair.\n";
+        if (lowest < 25)
+            return "Gear condition: badly worn (" + std::to_string(lowest) + "%); you need a repair soon.\n";
+        if (lowest < 60)
+            return "Gear condition: worn (" + std::to_string(lowest) + "%).\n";
+        return "";
+    }
+
+    std::string PetLine(Player* bot)
+    {
+        Pet* pet = bot->GetPet();
+        if (!pet || !pet->IsAlive())
+            return "";
+        std::string family;
+        if (CreatureTemplate const* info = pet->GetCreatureTemplate())
+            if (CreatureFamilyEntry const* entry = sCreatureFamilyStore.LookupEntry(info->family))
+                if (entry->Name[0] && *entry->Name[0])
+                    family = entry->Name[0];
+        std::string out = "Your pet: " + pet->GetName();
+        if (!family.empty())
+            out += " (" + family + ")";
+        out += ", level " + std::to_string(pet->GetLevel()) + ", health " +
+               std::to_string(Percent(pet->GetHealth(), pet->GetMaxHealth())) + "%";
+        return out + ".\n";
+    }
+
+    // Facts about classic zones, so advice and directions come from here rather
+    // than from the model's guesses. Dungeons only: raids are for level 60.
+    struct ZoneFacts
+    {
+        const char* name;
+        const char* facts;
+    };
+
+    const ZoneFacts kZones[] = {
+        { "Elwynn Forest", "levels 1-10, Alliance. Towns: Northshire Abbey, Goldshire. Stormwind City is on its north-west edge" },
+        { "Dun Morogh", "levels 1-10, Alliance. Towns: Coldridge Valley, Kharanos. Ironforge is here. Dungeon: Gnomeregan (levels 29-38), west of Kharanos" },
+        { "Teldrassil", "levels 1-10, Alliance. Towns: Shadowglen, Dolanaar. Darnassus is on its west side; the boat to Auberdine leaves from Rut'theran Village" },
+        { "Azuremyst Isle", "levels 1-10, Alliance. Towns: Ammen Vale, Azure Watch. The Exodar is on its west side" },
+        { "Durotar", "levels 1-10, Horde. Towns: Valley of Trials, Razor Hill. Orgrimmar is in its north; dungeon Ragefire Chasm (levels 13-18) is inside Orgrimmar" },
+        { "Mulgore", "levels 1-10, Horde. Towns: Camp Narache, Bloodhoof Village. Thunder Bluff is in its north" },
+        { "Tirisfal Glades", "levels 1-10, Horde. Towns: Deathknell, Brill. The Undercity is in its east. Dungeon: Scarlet Monastery (levels 26-45), in the north-east" },
+        { "Eversong Woods", "levels 1-10, Horde. Towns: Sunstrider Isle, Falconwing Square. Silvermoon City is in its north-east" },
+        { "Westfall", "levels 10-20, Alliance. Town: Sentinel Hill. Dungeon: The Deadmines (levels 17-26), under Moonbrook in the south" },
+        { "Loch Modan", "levels 10-20, Alliance. Town: Thelsamar" },
+        { "Darkshore", "levels 10-20, Alliance. Town: Auberdine, with boats to Rut'theran Village and Menethil Harbor" },
+        { "Bloodmyst Isle", "levels 10-20, Alliance. Town: Blood Watch" },
+        { "The Barrens", "levels 10-25, Horde. Towns: The Crossroads, Camp Taurajo; Ratchet on the coast is neutral, with a boat to Booty Bay. Dungeons: Wailing Caverns (levels 17-24), Razorfen Kraul (levels 30-40), Razorfen Downs (levels 40-50)" },
+        { "Silverpine Forest", "levels 10-20, Horde. Town: The Sepulcher. Dungeon: Shadowfang Keep (levels 22-30)" },
+        { "Ghostlands", "levels 10-20, Horde. Town: Tranquillien" },
+        { "Redridge Mountains", "levels 15-25, Alliance. Town: Lakeshire" },
+        { "Stonetalon Mountains", "levels 15-27, contested. Towns: Stonetalon Peak (Alliance), Sun Rock Retreat (Horde)" },
+        { "Duskwood", "levels 18-30, Alliance. Town: Darkshire" },
+        { "Ashenvale", "levels 18-30, contested. Towns: Astranaar (Alliance), Splintertree Post (Horde). Dungeon: Blackfathom Deeps (levels 24-32), on the west coast" },
+        { "Wetlands", "levels 20-30, Alliance. Town: Menethil Harbor, with boats to Auberdine and Theramore" },
+        { "Hillsbrad Foothills", "levels 20-30, contested. Towns: Southshore (Alliance), Tarren Mill (Horde)" },
+        { "Thousand Needles", "levels 25-35, contested. Town: Freewind Post (Horde)" },
+        { "Alterac Mountains", "levels 30-40, contested. No towns" },
+        { "Arathi Highlands", "levels 30-40, contested. Towns: Refuge Pointe (Alliance), Hammerfall (Horde)" },
+        { "Desolace", "levels 30-40, contested. Towns: Nijel's Point (Alliance), Shadowprey Village (Horde). Dungeon: Maraudon (levels 46-55)" },
+        { "Stranglethorn Vale", "levels 30-45, contested. Towns: Booty Bay (neutral, far south), Rebel Camp (Alliance), Grom'gol (Horde)" },
+        { "Dustwallow Marsh", "levels 35-45, contested. Towns: Theramore Isle (Alliance), Brackenwall Village (Horde)" },
+        { "Badlands", "levels 35-45, contested. Town: Kargath (Horde). Dungeon: Uldaman (levels 42-52)" },
+        { "Swamp of Sorrows", "levels 35-45, contested. Town: Stonard (Horde). Dungeon: the Sunken Temple (levels 50-56)" },
+        { "The Hinterlands", "levels 40-50, contested. Towns: Aerie Peak (Alliance), Revantusk Village (Horde)" },
+        { "Feralas", "levels 40-50, contested. Towns: Feathermoon Stronghold (Alliance), Camp Mojache (Horde). Dungeon: Dire Maul (levels 55-60)" },
+        { "Tanaris", "levels 40-50, contested. Town: Gadgetzan (neutral). Dungeon: Zul'Farrak (levels 44-54)" },
+        { "Searing Gorge", "levels 43-50, contested. Town: Thorium Point. Blackrock Mountain is on its south edge: Blackrock Depths (levels 52-60), Blackrock Spire (levels 55-60)" },
+        { "Azshara", "levels 45-55, contested. Towns: Talrendis Point (Alliance), Valormok (Horde)" },
+        { "Blasted Lands", "levels 45-55, contested. Town: Nethergarde Keep (Alliance)" },
+        { "Un'Goro Crater", "levels 48-55, contested. Town: Marshal's Refuge (neutral)" },
+        { "Felwood", "levels 48-55, contested. Towns: Talonbranch Glade (Alliance), Bloodvenom Post (Horde)" },
+        { "Burning Steppes", "levels 50-58, contested. Towns: Morgan's Vigil (Alliance), Flame Crest (Horde). Blackrock Mountain is on its north edge: Blackrock Depths (levels 52-60), Blackrock Spire (levels 55-60)" },
+        { "Western Plaguelands", "levels 51-58, contested. Towns: Chillwind Camp (Alliance), The Bulwark (Horde). Dungeon: Scholomance (levels 58-60), on Caer Darrow" },
+        { "Eastern Plaguelands", "levels 53-60, contested. Town: Light's Hope Chapel (neutral). Dungeon: Stratholme (levels 58-60)" },
+        { "Winterspring", "levels 53-60, contested. Town: Everlook (neutral)" },
+        { "Silithus", "levels 55-60, contested. Town: Cenarion Hold (neutral)" },
+        { "Deadwind Pass", "levels 55-60, contested. No towns" },
+        { "Moonglade", "a druid sanctuary. Town: Nighthaven" },
+        { "Stormwind City", "the Alliance capital. Dungeon: the Stockade (levels 24-32)" },
+        { "Ironforge", "a dwarf capital, Alliance" },
+        { "Darnassus", "the night elf capital, Alliance" },
+        { "The Exodar", "the draenei capital, Alliance" },
+        { "Orgrimmar", "the Horde capital. Dungeon: Ragefire Chasm (levels 13-18)" },
+        { "Thunder Bluff", "the tauren capital, Horde" },
+        { "Undercity", "the Forsaken capital, Horde, under the ruins of Lordaeron" },
+        { "Silvermoon City", "the blood elf capital, Horde" },
+    };
+
+    std::string ZoneLine(Player* bot)
+    {
+        AreaTableEntry const* area = sAreaTableStore.LookupEntry(bot->GetZoneId());
+        if (!area || !area->area_name[0])
+            return "";
+        const std::string name = area->area_name[0];   // English names, as in the table
+        for (ZoneFacts const& zone : kZones)
+            if (name == zone.name)
+                return "About " + name + ": " + zone.facts + ".\n";
+        return "";
+    }
+
+    std::string RecentEvents(uint64_t guid)
+    {
+        std::lock_guard<std::mutex> lock(g_eventMutex);
+        auto it = g_events.find(guid);
+        if (it == g_events.end())
+            return "";
+        const time_t now = time(nullptr);
+        std::string out;
+        for (EventLine const& line : it->second)
+            if (now - line.when <= kEventWindow)
+                out += " - " + Ago(now, line.when) + ": " + line.text + "\n";
+        return out.empty() ? "" : "What happened to you recently:\n" + out;
+    }
+}
+
+void OllamaContext_NoteEvent(Player* player, const std::string& text)
+{
+    if (!g_SnapshotIncludeSelfState || !player || text.empty() || OllamaIsRealPlayer(player))
+        return;
+    std::lock_guard<std::mutex> lock(g_eventMutex);
+    auto& lines = g_events[player->GetGUID().GetRawValue()];
+    lines.push_back({ time(nullptr), text });
+    while (lines.size() > kEventsKept)
+        lines.pop_front();
+}
+
+std::string OllamaContext_Self(Player* bot)
+{
+    if (!g_SnapshotIncludeSelfState || !bot)
+        return "";
+    return "Local time: " + ClockText() + ".\n" + Heading(bot) + Experience(bot) + Durability(bot) + PetLine(bot) +
+           ZoneLine(bot) + RecentEvents(bot->GetGUID().GetRawValue());
+}
+
+std::string OllamaContext_SharedQuests(Player* bot, Player* player)
+{
+    if (!g_SnapshotIncludeSelfState || !bot || !player || bot == player || !OllamaIsRealPlayer(player))
+        return "";
+    std::string shared;
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        const uint32 questId = bot->GetQuestSlotQuestId(slot);
+        if (!questId || player->FindQuestSlot(questId) >= MAX_QUEST_LOG_SIZE)
+            continue;
+        if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
+            AppendList(shared, "\"" + QuestTitle(bot, quest) + "\"");
+    }
+    return shared.empty() ? "" : " You and " + player->GetName() + " are both on " + shared + ".";
 }
