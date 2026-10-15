@@ -360,7 +360,7 @@ namespace
             return;
         }
 
-        if (!Governor_TryConsumeSend(botGuid, c.request.scopeKey, directAddress))
+        if (!Governor_TryConsumeSend(botGuid, c.request.scopeKey, directAddress || c.request.groupCallReply))
         {
             ++g_droppedGovernor;
             if (g_DebugEnabled)

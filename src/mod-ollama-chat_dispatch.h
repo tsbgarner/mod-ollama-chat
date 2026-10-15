@@ -72,6 +72,12 @@ struct OllamaChatRequest
     // Direct address skips the pacing cooldowns and repetition suppression.
     bool directAddress = false;
 
+    // An answer to a real player's group or role call ("anyone tank?"). It
+    // skips the pacing cooldowns like direct address, so the GroupCall.MaxBots
+    // bots picked can all answer instead of only the first one through the
+    // channel cooldown, but it keeps repetition suppression.
+    bool groupCallReply = false;
+
     // Generation.
     std::string       prompt;
     OllamaRequestKind kind = OllamaRequestKind::ChatReply;

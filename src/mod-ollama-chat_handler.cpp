@@ -1833,7 +1833,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         const bool directAddress =
             OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg, senderIsBot, scopeKey);
 
-        if (!Governor_CanSend(bot->GetGUID(), scopeKey, directAddress))
+        if (!Governor_CanSend(bot->GetGUID(), scopeKey, directAddress || joinOpportunity))
         {
             if (g_DebugEnabled)
                 LOG_INFO("module.ollamachat",
@@ -1865,6 +1865,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         request.channelId   = channel ? channel->GetChannelId() : 0;
         request.chainDepth  = chainDepth;
         request.directAddress = directAddress;
+        request.groupCallReply = joinOpportunity;
         request.scopeKey    = scopeKey;
         request.prompt      = std::move(prompt);
         request.botName     = bot->GetName();
