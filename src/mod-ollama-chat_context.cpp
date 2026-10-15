@@ -854,7 +854,13 @@ std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std
     if (Group* group = bot->GetGroup())
     {
         if (group == player->GetGroup())
+        {
+            // "anyone a healer?" asked while this bot is already healing for them.
+            if (roles && (BotRole(bot) & roles))
+                return " You are already in " + player->GetName() + "'s group as their " + RoleNoun(BotRole(bot)) +
+                       ", so say so briefly.";
             return "";
+        }
         return " You are already in a group with other people, so you can't join " + player->GetName() +
                " right now.";
     }
@@ -873,6 +879,12 @@ std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std
         if (!(role & roles))
             return " " + player->GetName() + " is looking for a " + RolesNoun(roles) + ". You are not a " +
                    RolesNoun(roles) + ", so say so briefly.";
+        // Too low to be any use in their dungeon, even though playerbots
+        // would accept the invite.
+        if (int32(player->GetLevel()) - int32(bot->GetLevel()) > int32(g_GroupCallMaxLevelAbove))
+            return " " + player->GetName() + " is looking for a " + RolesNoun(roles) + ", but they are level " +
+                   std::to_string(player->GetLevel()) + " and you are only level " + std::to_string(bot->GetLevel()) +
+                   ", too low to keep up, so say so briefly.";
         outYes = true;
         return " " + player->GetName() + " is looking for a " + RolesNoun(roles) +
                ". Say yes in a few words, say you can " + RoleVerb(role) + ", and ask them to invite you.";

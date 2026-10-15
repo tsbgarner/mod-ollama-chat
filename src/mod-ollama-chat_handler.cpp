@@ -1726,7 +1726,9 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     // A call for a role ("anyone tank?", "lf healer") is answered by bots that
     // play that role and could join: same faction, not grouped, not in a
     // battleground, within GroupCall.MaxLevelAbove of the player either way.
-    // Skipped when a bot is named. When none fit, the normal pick answers.
+    // When none fit, bots in the player's own group that play the role answer
+    // ("I'm already healing for you"); failing that, the normal pick answers.
+    // Skipped when a bot is named.
     if (joinOpportunity && requestedRoles && sourceLocal != SRC_WHISPER_LOCAL)
     {
         bool named = false;
@@ -1737,10 +1739,17 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         if (!named)
         {
             std::vector<Player*> fitting;
+            std::vector<Player*> groupmates;
             for (Player* bot : candidateBots)
             {
                 if (!bot || (g_DisableRepliesInCombat && bot->IsInCombat()))
                     continue;
+                if (bot->GetGroup() && bot->GetGroup() == player->GetGroup())
+                {
+                    if (OllamaContext_BotFillsRole(bot, requestedRoles))
+                        groupmates.push_back(bot);
+                    continue;
+                }
                 if (bot->GetGroup() || bot->GetTeamId() != player->GetTeamId())
                     continue;
                 if (bot->InBattleground() || bot->InBattlegroundQueue())
@@ -1750,6 +1759,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
                 if (OllamaContext_BotFillsRole(bot, requestedRoles))
                     fitting.push_back(bot);
             }
+            if (fitting.empty())
+                fitting = groupmates;
             if (!fitting.empty())
             {
                 std::shuffle(fitting.begin(), fitting.end(), std::mt19937(std::random_device{}()));
