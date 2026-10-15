@@ -61,6 +61,10 @@ int OllamaContext_RequestedRoles(const std::string& message);
 // checks (the strategies it is running).
 bool OllamaContext_BotFillsRole(Player* bot, int roles);
 
+// The role the bot really plays, for any message that asks about roles
+// ("bob are you a tank?"), so it doesn't guess from its spec name.
+std::string OllamaContext_RoleFact(Player* bot);
+
 // Turns the first mention of an item the bot wears or carries, or of a quest
 // in its log, into a real chat link. Exact names only (case-insensitive,
 // optionally in [brackets]); at most three links per line.
@@ -74,7 +78,8 @@ int OllamaContext_PlaceRelevance(Player* bot, const std::string& message);
 // Decides whether this bot says yes and returns the prompt instruction for it
 // (empty when there is nothing to add). outYes is set when the bot accepts.
 // With roles set (a role call), a bot that plays one of them says yes and
-// names its role; any other bot says it doesn't play that role.
+// says it can fill the role; any other bot says it doesn't play that role.
+// The role itself comes from OllamaContext_RoleFact.
 std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes,
                                           int roles = 0);
 

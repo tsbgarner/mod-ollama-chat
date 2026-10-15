@@ -1834,6 +1834,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         if (prompt.empty())
             continue;
         prompt += OllamaContext_SharedQuests(bot, player);
+        if (requestedRoles)
+            prompt += OllamaContext_RoleFact(bot);
 
         bool joinYes = false;
         if (joinOpportunity)

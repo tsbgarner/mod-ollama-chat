@@ -807,11 +807,12 @@ int OllamaContext_RequestedRoles(const std::string& message)
 {
     const std::string lower = Lower(message);
 
-    // "the tank died lol" and "what's your dps?" are not calls; "anyone tank?"
-    // and "lf healer" are.
+    // "the tank died lol" and "what's your dps?" are not calls; "anyone tank?",
+    // "lf healer" and "bob are you a tank?" are.
     static const char* const asks[] = {
         "anyone", "anybody", "any", "someone", "somebody", "who", "whos", "who's", "need", "needs",
-        "lf", "lfg", "lfm", "lf1m", "lf2m", "lf3m", "lf4m", "looking for", "want", "wanna", "got a", "have a" };
+        "lf", "lfg", "lfm", "lf1m", "lf2m", "lf3m", "lf4m", "looking for", "want", "wanna", "got a", "have a",
+        "are you", "r u", "you a", "can you", "do you", "u a" };
     bool asking = false;
     for (const char* ask : asks)
         if (ContainsPhrase(lower, ask))
@@ -822,7 +823,7 @@ int OllamaContext_RequestedRoles(const std::string& message)
     static const std::pair<const char*, int> words[] = {
         { "tank", ROLE_CALL_TANK }, { "tanks", ROLE_CALL_TANK }, { "tanking", ROLE_CALL_TANK },
         { "healer", ROLE_CALL_HEALER }, { "healers", ROLE_CALL_HEALER }, { "heals", ROLE_CALL_HEALER },
-        { "healing", ROLE_CALL_HEALER }, { "healz", ROLE_CALL_HEALER },
+        { "healing", ROLE_CALL_HEALER }, { "you heal", ROLE_CALL_HEALER }, { "u heal", ROLE_CALL_HEALER }, { "healz", ROLE_CALL_HEALER },
         { "dps", ROLE_CALL_DPS }, { "deeps", ROLE_CALL_DPS }, { "damage dealer", ROLE_CALL_DPS } };
     int roles = 0;
     for (auto const& word : words)
@@ -834,6 +835,13 @@ int OllamaContext_RequestedRoles(const std::string& message)
 bool OllamaContext_BotFillsRole(Player* bot, int roles)
 {
     return bot && (BotRole(bot) & roles);
+}
+
+std::string OllamaContext_RoleFact(Player* bot)
+{
+    if (!bot)
+        return "";
+    return " In groups you play as a " + RoleNoun(BotRole(bot)) + ".";
 }
 
 std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes,
@@ -863,12 +871,11 @@ std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std
     {
         const int role = BotRole(bot);
         if (!(role & roles))
-            return " " + player->GetName() + " is looking for a " + RolesNoun(roles) + ". You play as a " +
-                   RoleNoun(role) + ", not a " + RolesNoun(roles) + ", so say so briefly.";
+            return " " + player->GetName() + " is looking for a " + RolesNoun(roles) + ". You are not a " +
+                   RolesNoun(roles) + ", so say so briefly.";
         outYes = true;
-        return " " + player->GetName() + " is looking for a " + RolesNoun(roles) + ", and you play as a " +
-               RoleNoun(role) + ". Say yes in a few words, say you can " + RoleVerb(role) +
-               ", and ask them to invite you.";
+        return " " + player->GetName() + " is looking for a " + RolesNoun(roles) +
+               ". Say yes in a few words, say you can " + RoleVerb(role) + ", and ask them to invite you.";
     }
 
     // A quest that fits what was asked, or where the player is, or where the
