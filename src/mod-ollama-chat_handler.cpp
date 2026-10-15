@@ -1169,10 +1169,12 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
 
     // A real player asking for company or offering help. Bots that could
     // actually join may say yes (OllamaContext_JoinInstruction), and up to
-    // GroupCall.MaxBots answer instead of MaxBotsToPick.
+    // GroupCall.MaxBots answer instead of MaxBotsToPick. A call for a role
+    // ("anyone tank?") counts too.
+    const int requestedRoles = (!senderIsBot && g_GroupCallEnable) ? OllamaContext_RequestedRoles(trimmedMsg) : 0;
     const bool joinOpportunity = !senderIsBot && g_GroupCallEnable &&
         sourceLocal != SRC_PARTY_LOCAL && sourceLocal != SRC_RAID_LOCAL &&
-        OllamaContext_IsJoinOpportunity(trimmedMsg);
+        (requestedRoles || OllamaContext_IsJoinOpportunity(trimmedMsg));
 
     // --- conversation governor -------------------------------------------
     // One key per conversation space so cooldowns, rate limits and repetition
@@ -1721,6 +1723,46 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         }
     }
 
+    // A call for a role ("anyone tank?", "lf healer") is answered by bots that
+    // play that role and could join: same faction, not grouped, not in a
+    // battleground, within GroupCall.MaxLevelAbove of the player either way.
+    // Skipped when a bot is named. When none fit, the normal pick answers.
+    if (joinOpportunity && requestedRoles && sourceLocal != SRC_WHISPER_LOCAL)
+    {
+        bool named = false;
+        for (Player* bot : candidateBots)
+            if (bot && OllamaFindBotNameMention(trimmedMsg, bot->GetName()) != std::string::npos)
+                named = true;
+
+        if (!named)
+        {
+            std::vector<Player*> fitting;
+            for (Player* bot : candidateBots)
+            {
+                if (!bot || (g_DisableRepliesInCombat && bot->IsInCombat()))
+                    continue;
+                if (bot->GetGroup() || bot->GetTeamId() != player->GetTeamId())
+                    continue;
+                if (bot->InBattleground() || bot->InBattlegroundQueue())
+                    continue;
+                if (std::abs(int32(bot->GetLevel()) - int32(player->GetLevel())) > int32(g_GroupCallMaxLevelAbove))
+                    continue;
+                if (OllamaContext_BotFillsRole(bot, requestedRoles))
+                    fitting.push_back(bot);
+            }
+            if (!fitting.empty())
+            {
+                std::shuffle(fitting.begin(), fitting.end(), std::mt19937(std::random_device{}()));
+                if (fitting.size() > std::max<uint32_t>(g_GroupCallMaxBots, 1))
+                    fitting.resize(std::max<uint32_t>(g_GroupCallMaxBots, 1));
+                finalCandidates = fitting;
+                if (g_DebugEnabled)
+                    LOG_INFO("module.ollamachat", "[Ollama Chat] Role call: {} bot(s) of that role answer.",
+                             finalCandidates.size());
+            }
+        }
+    }
+
     if (finalCandidates.empty())
     {
         if(g_DebugEnabled)
@@ -1795,7 +1837,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
 
         bool joinYes = false;
         if (joinOpportunity)
-            prompt += OllamaContext_JoinInstruction(bot, player, trimmedMsg, joinYes);
+            prompt += OllamaContext_JoinInstruction(bot, player, trimmedMsg, joinYes, requestedRoles);
         // Sometimes the yes comes as a private whisper, like a real player would.
         const bool joinWhisper = joinYes && sourceLocal != SRC_WHISPER_LOCAL &&
                                  g_GroupCallWhisperChance > 0 && urand(1, 100) <= g_GroupCallWhisperChance;

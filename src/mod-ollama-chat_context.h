@@ -52,6 +52,15 @@ void OllamaContext_NoteEvent(Player* player, const std::string& text);
 // A real player asking for company or offering help ("anyone for Hogger?").
 bool OllamaContext_IsJoinOpportunity(const std::string& message);
 
+// Roles a player asks for ("anyone tank?", "lf healer and dps"), as a mask of
+// the ROLE_CALL_* bits; 0 when the message doesn't ask for a role.
+enum : int { ROLE_CALL_TANK = 1, ROLE_CALL_HEALER = 2, ROLE_CALL_DPS = 4 };
+int OllamaContext_RequestedRoles(const std::string& message);
+
+// Whether the bot plays one of those roles, by playerbots' own tank and heal
+// checks (the strategies it is running).
+bool OllamaContext_BotFillsRole(Player* bot, int roles);
+
 // Turns the first mention of an item the bot wears or carries, or of a quest
 // in its log, into a real chat link. Exact names only (case-insensitive,
 // optionally in [brackets]); at most three links per line.
@@ -64,6 +73,9 @@ int OllamaContext_PlaceRelevance(Player* bot, const std::string& message);
 
 // Decides whether this bot says yes and returns the prompt instruction for it
 // (empty when there is nothing to add). outYes is set when the bot accepts.
-std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes);
+// With roles set (a role call), a bot that plays one of them says yes and
+// names its role; any other bot says it doesn't play that role.
+std::string OllamaContext_JoinInstruction(Player* bot, Player* player, const std::string& message, bool& outYes,
+                                          int roles = 0);
 
 #endif
