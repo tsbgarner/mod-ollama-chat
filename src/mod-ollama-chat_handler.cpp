@@ -1,6 +1,7 @@
 ﻿#include "Log.h"
 #include "Language.h"
 #include "Player.h"
+#include "SpellHistory.h"
 #include "Chat.h"
 #include "Channel.h"
 #include "PlayerbotAI.h"
@@ -718,7 +719,7 @@ std::string ChatHandler_GetBotSpellInfo(Player* bot)
             continue;
         if (spellInfo->SpellFamilyName == SPELLFAMILY_GENERIC)
             continue;
-        if (bot->HasSpellCooldown(spellId))
+        if (bot->GetSpellHistory()->HasCooldown(spellId))
             continue;
         
         const char* name = spellInfo->SpellName[0];
